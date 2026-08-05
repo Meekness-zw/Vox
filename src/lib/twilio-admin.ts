@@ -187,6 +187,43 @@ export async function verifyWhatsAppSender(senderSid: string, verificationCode: 
   );
 }
 
+/**
+ * Pushes the workspace's business identity onto its WhatsApp sender. Meta
+ * reviews `name` changes, so a successful call means "submitted and accepted
+ * by Twilio", not that customers see the new name yet. Only non-empty fields
+ * are sent so a blank input never wipes an approved value.
+ */
+export async function updateWhatsAppSenderProfile(senderSid: string, profile: {
+  displayName?: string;
+  logoUrl?: string;
+  about?: string;
+  description?: string;
+  website?: string;
+  vertical?: string;
+}) {
+  if (!/^XE[0-9a-fA-F]{32}$/.test(senderSid)) throw new Error("Invalid WhatsApp sender SID.");
+
+  const payload: Record<string, unknown> = {};
+  if (profile.displayName) payload.name = profile.displayName;
+  if (profile.logoUrl) payload.logo_url = profile.logoUrl;
+  if (profile.about) payload.about = profile.about;
+  if (profile.description) payload.description = profile.description;
+  if (profile.vertical) payload.vertical = profile.vertical;
+  if (profile.website) payload.websites = [{ label: "Website", website: profile.website }];
+  if (!Object.keys(payload).length) {
+    throw new Error("Add at least one profile detail before syncing to WhatsApp.");
+  }
+
+  return twilioJson<WhatsAppSender>(
+    `https://messaging.twilio.com/v2/Channels/Senders/${senderSid}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ profile: payload }),
+    }
+  );
+}
+
 export async function configureWhatsAppWebhook(senderSid: string) {
   return twilioJson<WhatsAppSender>(
     `https://messaging.twilio.com/v2/Channels/Senders/${senderSid}`,

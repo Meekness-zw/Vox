@@ -16,6 +16,7 @@ try {
     "webhook_events", "accounting_settings", "accounting_accounts", "journal_entries", "journal_lines",
     "business_analyses", "business_research_usage", "conversation_messages",
     "conversation_notes", "conversation_reads", "inbox_notifications",
+    "whatsapp_profiles",
   ];
   const tables = await sql`
     select table_name from information_schema.tables

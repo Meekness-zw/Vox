@@ -107,7 +107,9 @@ try {
   assert.equal(dashboard.status, 200);
   assert.equal(html.includes("Needs human"), true);
   assert.equal(html.includes("Please connect me to a real person"), true);
-  console.log("team inbox integration passed (handoff, idempotency, notification, polling, dashboard)");
+  // Bot replies are labelled with the workspace's own agent, not a product name.
+  assert.equal(html.includes("Inbox Test Agent"), true, "The inbox must label bot replies with the agent name.");
+  console.log("team inbox integration passed (handoff, idempotency, notification, polling, dashboard, bot identity)");
 } finally {
   await sql`delete from widget_rate_limits where bucket like ${`${widgetToken}:%`}`;
   await sql`delete from workspaces where id=${workspaceId}`;

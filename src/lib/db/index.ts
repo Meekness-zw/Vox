@@ -86,6 +86,7 @@ alter table agents add column if not exists workspace_id text not null default '
 alter table agents add column if not exists billing_status text not null default 'unpaid';
 alter table agents add column if not exists price_cents integer not null default 0;
 alter table agents add column if not exists paid_through timestamptz;
+alter table agents add column if not exists avatar_url text;
 
 create table if not exists conversations (
   id text primary key,
@@ -527,6 +528,24 @@ create table if not exists widget_configs (
 );
 alter table widget_configs add column if not exists allowed_domains jsonb not null default '[]'::jsonb;
 
+-- The WhatsApp business identity a workspace shows to customers. Editable by
+-- the client, but only reaches WhatsApp once the workspace owns an approved
+-- sender: the Twilio sandbox always displays Twilio's own name and logo.
+create table if not exists whatsapp_profiles (
+  workspace_id text primary key,
+  display_name text not null default '',
+  logo_url text not null default '',
+  about text not null default '',
+  description text not null default '',
+  website text not null default '',
+  vertical text not null default '',
+  sender_sid text,
+  sync_status text not null default 'pending',
+  sync_error text,
+  synced_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists widget_rate_limits (
   bucket text primary key,
   request_count integer not null default 1,
@@ -699,6 +718,12 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   alter table company_profiles add constraint company_profiles_workspace_fk foreign key (workspace_id) references workspaces(id) on delete cascade;
 exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table whatsapp_profiles add constraint whatsapp_profiles_workspace_fk foreign key (workspace_id) references workspaces(id) on delete cascade;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table whatsapp_profiles add constraint whatsapp_profiles_sync_status_check check (sync_status in ('pending','synced','failed','no_sender'));
+exception when duplicate_object then null; end $$;
 do $$ declare table_name text; begin
   foreach table_name in array array[
     'sms_messages','knowledge_sources','knowledge_chunks','calendar_connections',
@@ -856,6 +881,7 @@ alter table bot_requests enable row level security;
 alter table company_profiles enable row level security;
 alter table team_invitations enable row level security;
 alter table widget_configs enable row level security;
+alter table whatsapp_profiles enable row level security;
 alter table widget_rate_limits enable row level security;
 alter table crm_connections enable row level security;
 alter table crm_deliveries enable row level security;

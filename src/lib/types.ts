@@ -12,7 +12,31 @@ export type Agent = {
   greeting: string;
   businessHours: string;
   escalation: string;
+  /** Shown beside the bot's replies in the dashboard inbox and chat widget. */
+  avatarUrl?: string;
   createdAt: string;
+};
+
+export type WhatsAppProfileSyncStatus = "pending" | "synced" | "failed" | "no_sender";
+
+/**
+ * The business identity shown on WhatsApp. It only reaches customers once the
+ * workspace has an approved WhatsApp sender — on Twilio's shared sandbox the
+ * chat always shows Twilio's own name and picture.
+ */
+export type WhatsAppProfile = {
+  workspaceId: string;
+  displayName: string;
+  logoUrl: string;
+  about: string;
+  description: string;
+  website: string;
+  vertical: string;
+  senderSid?: string;
+  syncStatus: WhatsAppProfileSyncStatus;
+  syncError?: string;
+  syncedAt?: string;
+  updatedAt: string;
 };
 
 export type Conversation = {

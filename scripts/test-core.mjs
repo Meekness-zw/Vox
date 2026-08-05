@@ -5,6 +5,7 @@ const { signSession, verifySession } = await import("../src/lib/auth/session.ts"
 const { isValidBusinessSchedule, isValidTimezone } = await import("../src/lib/business-schedule.ts");
 const { signWidgetEmbed, verifyWidgetEmbed, widgetDomainAllowed } = await import("../src/lib/widget-auth.ts");
 const { currencyFractionDigits, majorToMinor } = await import("../src/lib/currency.ts");
+const { safeImageUrl, isAcceptableImageUrl } = await import("../src/lib/media-url.ts");
 const {
   hasConfirmedHumanHandoff,
   handoffAcknowledgement,
@@ -63,5 +64,21 @@ assert.equal(hasConfirmedHumanHandoff([
   { role: "assistant", content: "I can help with Human Resources opening hours." },
   { role: "user", content: "Yes" },
 ]), false);
+
+assert.equal(safeImageUrl("https://cdn.example.com/logo.png"), "https://cdn.example.com/logo.png");
+assert.equal(safeImageUrl("http://cdn.example.com/logo.png"), null, "plain http must be rejected");
+assert.equal(safeImageUrl("javascript:alert(1)"), null);
+assert.equal(safeImageUrl("data:image/png;base64,AAAA"), null);
+assert.equal(safeImageUrl("https://user:pass@cdn.example.com/l.png"), null, "credentials must be rejected");
+assert.equal(safeImageUrl("https://localhost/logo.png"), null);
+assert.equal(safeImageUrl("https://127.0.0.1/logo.png"), null);
+assert.equal(safeImageUrl("https://169.254.169.254/latest/meta-data"), null, "link-local must be rejected");
+assert.equal(safeImageUrl("https://192.168.1.10/logo.png"), null);
+assert.equal(safeImageUrl("https://intranet/logo.png"), null, "hostname without a dot must be rejected");
+assert.equal(safeImageUrl(""), null);
+assert.equal(safeImageUrl(undefined), null);
+assert.equal(isAcceptableImageUrl(""), true, "blank means no image, not invalid");
+assert.equal(isAcceptableImageUrl("https://cdn.example.com/a.png"), true);
+assert.equal(isAcceptableImageUrl("ftp://cdn.example.com/a.png"), false);
 
 console.log("core TypeScript assertions passed");

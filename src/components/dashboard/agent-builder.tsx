@@ -9,6 +9,8 @@ import { Input, Textarea, Label } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ChatPanel } from "@/components/chat/chat-panel";
+import { AgentAvatar } from "@/components/dashboard/agent-avatar";
+import { isAcceptableImageUrl } from "@/lib/media-url";
 
 const voices = [
   "Micheal — calm, professional",
@@ -77,6 +79,29 @@ export function AgentBuilder({ agent, isNew, workspaceId }: { agent: Agent; isNe
                 onChange={(e) => update("name", e.target.value)}
                 placeholder="e.g. Front Desk Receptionist"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="avatarUrl">Profile picture</Label>
+              <div className="flex items-center gap-3">
+                <AgentAvatar
+                  name={form.name}
+                  avatarUrl={form.avatarUrl}
+                  className="size-10 shrink-0"
+                />
+                <Input
+                  id="avatarUrl"
+                  value={form.avatarUrl ?? ""}
+                  onChange={(e) => update("avatarUrl", e.target.value)}
+                  placeholder="https://example.com/logo.png"
+                  aria-invalid={!isAcceptableImageUrl(form.avatarUrl)}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {isAcceptableImageUrl(form.avatarUrl)
+                  ? "Public https image URL. Shown in the team inbox and chat widget. Leave blank to use initials."
+                  : "Must be a public https image URL."}
+              </p>
             </div>
 
             <div className="space-y-1.5">

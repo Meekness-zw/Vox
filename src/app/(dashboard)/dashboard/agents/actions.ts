@@ -5,6 +5,7 @@ import { upsertAgent, isDbEnabled } from "@/lib/repository";
 import { getSession, requireWorkspaceManager } from "@/lib/auth/session-cookies";
 import type { Agent } from "@/lib/types";
 import { isVoxAdmin } from "@/lib/admin";
+import { safeImageUrl } from "@/lib/media-url";
 
 export async function saveAgent(
   agent: Agent,
@@ -32,6 +33,7 @@ export async function saveAgent(
     greeting: String(agent.greeting).trim().slice(0, 2000),
     businessHours: String(agent.businessHours).trim().slice(0, 1000),
     escalation: String(agent.escalation).trim().slice(0, 2000),
+    avatarUrl: safeImageUrl(agent.avatarUrl) ?? undefined,
   };
   if (!clean.id || !clean.name || !clean.systemPrompt) return { ok: false, persisted: false };
   await upsertAgent(clean, workspaceId);

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getWidgetByToken } from "@/lib/repository";
+import { getAgentById, getWidgetByToken } from "@/lib/repository";
 import { WidgetClient } from "./widget-client";
 import { verifyWidgetEmbed } from "@/lib/widget-auth";
 
@@ -14,6 +14,8 @@ export default async function WidgetPage({ params, searchParams }: { params: Pro
     : [];
   const proof = (await searchParams).proof ?? "";
   if (allowed.length && !verifyWidgetEmbed(proof, token, allowed)) notFound();
+  const agent = await getAgentById(String(config.agent_id), String(config.workspace_id));
   return <WidgetClient token={token} title={String(config.title)}
-    welcome={String(config.welcome_message)} color={String(config.primary_color)} embedProof={proof} />;
+    welcome={String(config.welcome_message)} color={String(config.primary_color)} embedProof={proof}
+    botName={agent?.name || String(config.title)} botAvatarUrl={agent?.avatarUrl} />;
 }

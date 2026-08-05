@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { AgentAvatar } from "@/components/dashboard/agent-avatar";
 
 type Msg = {
   id: string;
@@ -18,8 +19,9 @@ function mergeMessages(current: Msg[], incoming: Msg[]) {
   return [...current, ...incoming.filter((message) => !seen.has(message.id))];
 }
 
-export function WidgetClient({ token, title, welcome, color, embedProof }: {
+export function WidgetClient({ token, title, welcome, color, embedProof, botName, botAvatarUrl }: {
   token: string; title: string; welcome: string; color: string; embedProof: string;
+  botName: string; botAvatarUrl?: string;
 }) {
   const [messages, setMessages] = useState<Msg[]>([
     { id: "welcome", role: "assistant", content: welcome, authorType: "bot" },
@@ -139,21 +141,28 @@ export function WidgetClient({ token, title, welcome, color, embedProof }: {
         : "AI assistant online";
 
   return <div className="flex h-screen flex-col bg-background text-foreground">
-    <header className="px-4 py-3 text-white" style={{ background: color }}>
-      <div className="text-sm font-semibold">{title}</div>
-      <div className="mt-0.5 text-xs text-white/80">{presence}</div>
+    <header className="flex items-center gap-3 px-4 py-3 text-white" style={{ background: color }}>
+      <AgentAvatar name={botName} avatarUrl={botAvatarUrl} className="size-8 shrink-0 bg-white/20 text-white" />
+      <div className="min-w-0">
+        <div className="truncate text-sm font-semibold">{title}</div>
+        <div className="mt-0.5 text-xs text-white/80">{presence}</div>
+      </div>
     </header>
     <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
       {messages.map((message) => <div key={message.id}>
         {message.authorType === "human" && message.authorName &&
           <div className="mb-1 text-xs text-muted-foreground">{message.authorName}</div>}
-        <div
-          className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${
-            message.role === "user" ? "ml-auto text-white" : "bg-muted"
-          }`}
-          style={message.role === "user" ? { background: color } : undefined}
-        >
-          {message.content}
+        <div className={message.role === "user" ? undefined : "flex items-end gap-2"}>
+          {message.role !== "user" &&
+            <AgentAvatar name={botName} avatarUrl={botAvatarUrl} className="size-6 shrink-0" />}
+          <div
+            className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${
+              message.role === "user" ? "ml-auto text-white" : "bg-muted"
+            }`}
+            style={message.role === "user" ? { background: color } : undefined}
+          >
+            {message.content}
+          </div>
         </div>
       </div>)}
       {busy && inboxStatus === "ai_active" &&

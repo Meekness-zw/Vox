@@ -5,6 +5,7 @@ import {
 } from "@/components/dashboard/conversations-view";
 import { requireInboxOperator } from "@/lib/auth/session-cookies";
 import {
+  getAgentById,
   getInboxConversation,
   listInboxConversations,
   listWorkspaceUsers,
@@ -88,11 +89,20 @@ export default async function ConversationsPage({
   const selectedConversation = requestedId
     ? await getInboxConversation(requestedId, session.workspaceId, session.userId)
     : null;
+  // The bot's identity comes from the agent answering this thread, so replies
+  // are labelled with the client's own bot rather than a generic product name.
+  const detailAgent = selectedConversation
+    ? await getAgentById(selectedConversation.agentId, session.workspaceId)
+    : null;
   const detail = selectedConversation
     ? {
         conversation: selectedConversation,
         messages: selectedConversation.messages,
         notes: selectedConversation.notes,
+        bot: {
+          name: detailAgent?.name || "AI assistant",
+          avatarUrl: detailAgent?.avatarUrl,
+        },
       }
     : null;
 

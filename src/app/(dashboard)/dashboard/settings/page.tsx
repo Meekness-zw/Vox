@@ -1,14 +1,14 @@
-import { Check, Code2, ScrollText } from "lucide-react";
+import { Check, Code2, MessageCircle, ScrollText } from "lucide-react";
 import { Topbar } from "@/components/dashboard/topbar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { getSession } from "@/lib/auth/session-cookies";
-import { getCalendarConnection, getCrmConnection, getOrCreateWidgetConfig, getWorkspaceSendingNumber, listAgents, listAuditEvents, listTeamInvitations, listWorkspaceUsers } from "@/lib/repository";
+import { getCalendarConnection, getCrmConnection, getOrCreateWidgetConfig, getWhatsAppProfile, getWorkspaceSendingNumber, getWorkspaceWhatsAppSenderSid, listAgents, listAuditEvents, listTeamInvitations, listWorkspaceUsers } from "@/lib/repository";
 import { hasCalendarCredentials } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveWidgetSettings } from "./actions";
+import { connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveWhatsAppProfile, saveWidgetSettings } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +36,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   ]);
   const voiceConfigured = twilioConfigured && Boolean(voiceNumber);
   const whatsappConfigured = twilioConfigured && Boolean(whatsappNumber);
+  const [whatsappProfile, whatsappSenderSid] = await Promise.all([
+    getWhatsAppProfile(workspaceId),
+    getWorkspaceWhatsAppSenderSid(workspaceId),
+  ]);
 
   return (
     <>
@@ -94,6 +98,36 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <Button className="sm:w-fit">Save widget settings</Button>
             </form>
           </div> : <p className="text-sm text-muted-foreground">Create an active agent before enabling the widget.</p>}</CardContent>
+        </Card>
+
+        <Card><CardHeader><CardTitle className="flex items-center gap-2"><MessageCircle className="size-4 text-primary" />WhatsApp business profile</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            The name, picture and details customers see in WhatsApp.{" "}
+            {whatsappSenderSid
+              ? "Changes are sent to WhatsApp on save. Meta reviews display-name changes before they go live."
+              : "This workspace is still on the shared Twilio sandbox, which always shows Twilio's own name and picture. Your details are saved now and applied automatically once your own WhatsApp sender is approved."}
+          </p></CardHeader>
+          <CardContent>
+            <form action={saveWhatsAppProfile} className="grid gap-3 sm:grid-cols-2">
+              <Input name="displayName" defaultValue={whatsappProfile?.displayName ?? ""} placeholder="Display name, e.g. Chovha" maxLength={120} />
+              <Input name="logoUrl" type="url" defaultValue={whatsappProfile?.logoUrl ?? ""} placeholder="Logo URL (https://...)" />
+              <Input name="about" defaultValue={whatsappProfile?.about ?? ""} placeholder="About, max 139 characters" maxLength={139} />
+              <Input name="website" type="url" defaultValue={whatsappProfile?.website ?? ""} placeholder="Website (https://...)" />
+              <Input name="vertical" defaultValue={whatsappProfile?.vertical ?? ""} placeholder="Industry, e.g. Retail" maxLength={60} />
+              <textarea name="description" defaultValue={whatsappProfile?.description ?? ""} placeholder="Short business description" maxLength={512} className="min-h-20 rounded-lg border bg-background p-3 text-sm sm:col-span-2" />
+              <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+                <Button className="sm:w-fit">Save WhatsApp profile</Button>
+                {whatsappProfile && <Badge variant={whatsappProfile.syncStatus === "synced" ? "success" : whatsappProfile.syncStatus === "failed" ? "danger" : "muted"}>
+                  {whatsappProfile.syncStatus === "synced" ? "Live on WhatsApp"
+                    : whatsappProfile.syncStatus === "failed" ? "WhatsApp rejected the update"
+                    : whatsappProfile.syncStatus === "no_sender" ? "Saved — awaiting your own sender"
+                    : "Not sent yet"}
+                </Badge>}
+              </div>
+              {whatsappProfile?.syncStatus === "failed" && whatsappProfile.syncError &&
+                <p className="text-xs text-red-600 sm:col-span-2">{whatsappProfile.syncError}</p>}
+            </form>
+          </CardContent>
         </Card>
 
         <Card><CardHeader><CardTitle>CRM webhook</CardTitle>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
+import { AgentAvatar } from "@/components/dashboard/agent-avatar";
 import {
   ArrowLeft,
   Bot,
@@ -58,10 +59,13 @@ type TeamMember = {
   status?: string;
 };
 
+type BotIdentity = { name: string; avatarUrl?: string };
+
 type InboxDetail = {
   conversation: InboxConversation;
   messages: ConversationMessage[];
   notes: ConversationNote[];
+  bot: BotIdentity;
 };
 
 type Counts = {
@@ -493,6 +497,7 @@ function ConversationDetail({
           conversation={conversation}
           messages={detail.messages}
           notes={detail.notes}
+          bot={detail.bot}
         />
       </div>
 
@@ -631,10 +636,12 @@ function Timeline({
   conversation,
   messages,
   notes,
+  bot,
 }: {
   conversation: InboxConversation;
   messages: ConversationMessage[];
   notes: ConversationNote[];
+  bot: BotIdentity;
 }) {
   const items = useMemo(() => {
     const normalized = [
@@ -652,7 +659,7 @@ function Timeline({
       <div className="space-y-4 p-4" aria-live="polite">
         {items.length ? items.map((item) => item.kind === "note"
           ? <NoteItem key={`note-${item.note.id}`} note={item.note} />
-          : <MessageItem key={`message-${item.message.id}`} message={item.message} />
+          : <MessageItem key={`message-${item.message.id}`} message={item.message} bot={bot} />
         ) : conversation.transcript.length ? conversation.transcript.map((line, index) => (
           <LegacyMessage key={`${index}-${line.text}`} role={line.role} text={line.text} />
         )) : (
@@ -663,7 +670,7 @@ function Timeline({
   );
 }
 
-function MessageItem({ message }: { message: ConversationMessage }) {
+function MessageItem({ message, bot }: { message: ConversationMessage; bot: BotIdentity }) {
   if (message.authorType === "system") {
     return (
       <div className="flex justify-center">
@@ -674,13 +681,15 @@ function MessageItem({ message }: { message: ConversationMessage }) {
     );
   }
   const customer = message.authorType === "customer";
-  const bot = message.authorType === "bot";
+  const isBot = message.authorType === "bot";
   return (
     <div className={cn("flex", customer ? "justify-end" : "justify-start")}>
       <div className="max-w-[88%] sm:max-w-[75%]">
         <div className={cn("mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground", customer && "justify-end")}>
-          {bot ? <Bot className="size-3" /> : customer ? <UserRound className="size-3" /> : <Headphones className="size-3" />}
-          <span>{customer ? "Customer" : bot ? "Vox AI" : message.authorName || "Team member"}</span>
+          {isBot
+            ? <AgentAvatar name={bot.name} avatarUrl={bot.avatarUrl} className="size-4 text-[8px]" />
+            : customer ? <UserRound className="size-3" /> : <Headphones className="size-3" />}
+          <span>{customer ? "Customer" : isBot ? bot.name : message.authorName || "Team member"}</span>
           <span>·</span>
           <Timestamp value={message.createdAt} />
         </div>
@@ -688,7 +697,7 @@ function MessageItem({ message }: { message: ConversationMessage }) {
           "whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm",
           customer
             ? "rounded-tr-sm bg-primary text-primary-foreground"
-            : bot
+            : isBot
               ? "rounded-tl-sm bg-muted"
               : "rounded-tl-sm border border-primary/20 bg-accent/60"
         )}>

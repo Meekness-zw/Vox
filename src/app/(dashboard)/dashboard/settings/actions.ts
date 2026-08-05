@@ -9,12 +9,17 @@ import {
   createTeamInvitation,
   findUserByEmail,
   revokeTeamInvitation,
+  getWorkspaceWhatsAppSenderSid,
+  recordWhatsAppProfileSync,
   saveCrmConnection,
   updateWidgetConfig,
   updateWorkspaceUser,
+  upsertWhatsAppProfile,
 } from "@/lib/repository";
 import { encryptSecret } from "@/lib/token-crypto";
 import { assertPublicUrl } from "@/lib/public-url";
+import { safeImageUrl } from "@/lib/media-url";
+import { updateWhatsAppSenderProfile } from "@/lib/twilio-admin";
 
 async function requireManager() {
   const session = await requireSession();
@@ -100,6 +105,65 @@ export async function manageTeamMember(formData: FormData) {
     if (!["Admin", "Agent", "Bookkeeper"].includes(role)) throw new Error("Invalid role");
     await updateWorkspaceUser({ workspaceId: session.workspaceId, userId, role });
     await addAuditEvent(session.workspaceId, session.email, "team.role_updated", { userId, role });
+  }
+  revalidatePath("/dashboard/settings");
+}
+
+/**
+ * Saves the workspace's WhatsApp business identity and, when the workspace
+ * already owns an approved sender, pushes it to Twilio. The save always
+ * succeeds: a workspace still on the shared sandbox has nothing to sync to, so
+ * the details are stored and applied later when its own sender goes live.
+ */
+export async function saveWhatsAppProfile(formData: FormData) {
+  const session = await requireManager();
+
+  const displayName = String(formData.get("displayName") ?? "").trim().slice(0, 120);
+  const logoUrlRaw = String(formData.get("logoUrl") ?? "").trim();
+  const websiteRaw = String(formData.get("website") ?? "").trim();
+  const logoUrl = logoUrlRaw ? safeImageUrl(logoUrlRaw) : "";
+  if (logoUrlRaw && !logoUrl) {
+    throw new Error("The logo must be a public https image URL.");
+  }
+  if (websiteRaw && !/^https:\/\/[^\s]+\.[^\s]+$/i.test(websiteRaw)) {
+    throw new Error("The website must be a public https URL.");
+  }
+
+  const saved = await upsertWhatsAppProfile(session.workspaceId, {
+    displayName,
+    logoUrl: logoUrl || "",
+    about: String(formData.get("about") ?? "").trim().slice(0, 139),
+    description: String(formData.get("description") ?? "").trim().slice(0, 512),
+    website: websiteRaw.slice(0, 256),
+    vertical: String(formData.get("vertical") ?? "").trim().slice(0, 60),
+  });
+  await addAuditEvent(session.workspaceId, session.email, "whatsapp_profile.updated", {
+    displayName,
+  });
+
+  const senderSid = await getWorkspaceWhatsAppSenderSid(session.workspaceId);
+  if (!senderSid) {
+    await recordWhatsAppProfileSync(session.workspaceId, { status: "no_sender" });
+    revalidatePath("/dashboard/settings");
+    return;
+  }
+
+  try {
+    await updateWhatsAppSenderProfile(senderSid, {
+      displayName: saved?.displayName,
+      logoUrl: saved?.logoUrl,
+      about: saved?.about,
+      description: saved?.description,
+      website: saved?.website,
+      vertical: saved?.vertical,
+    });
+    await recordWhatsAppProfileSync(session.workspaceId, { status: "synced", senderSid });
+  } catch (error) {
+    await recordWhatsAppProfileSync(session.workspaceId, {
+      status: "failed",
+      senderSid,
+      error: error instanceof Error ? error.message : "WhatsApp rejected the profile update.",
+    });
   }
   revalidatePath("/dashboard/settings");
 }

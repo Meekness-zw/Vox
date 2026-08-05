@@ -28,6 +28,7 @@ import type {
   ConversationNote,
   ConversationBotMode,
   ConversationPriority,
+  WhatsAppProfile,
   InboxConversation,
   InboxNotification,
   InboxStatus,
@@ -92,6 +93,7 @@ function rowToAgent(r: Record<string, unknown>): Agent {
     greeting: r.greeting as string,
     businessHours: r.business_hours as string,
     escalation: r.escalation as string,
+    avatarUrl: (r.avatar_url as string) || undefined,
     createdAt:
       r.created_at instanceof Date
         ? (r.created_at as Date).toISOString()
@@ -630,16 +632,16 @@ export async function upsertAgent(
   }
   await sql`
     insert into agents (id, workspace_id, name, type, status, language, voice,
-      personality, system_prompt, greeting, business_hours, escalation, created_at)
+      personality, system_prompt, greeting, business_hours, escalation, avatar_url, created_at)
     values (${a.id}, ${workspaceId}, ${a.name}, ${a.type}, ${a.status},
       ${a.language}, ${a.voice ?? null}, ${a.personality}, ${a.systemPrompt},
-      ${a.greeting}, ${a.businessHours}, ${a.escalation}, ${a.createdAt})
+      ${a.greeting}, ${a.businessHours}, ${a.escalation}, ${a.avatarUrl ?? null}, ${a.createdAt})
     on conflict (id) do update set
       name = excluded.name, type = excluded.type, status = excluded.status,
       language = excluded.language, voice = excluded.voice,
       personality = excluded.personality, system_prompt = excluded.system_prompt,
       greeting = excluded.greeting, business_hours = excluded.business_hours,
-      escalation = excluded.escalation
+      escalation = excluded.escalation, avatar_url = excluded.avatar_url
     where agents.workspace_id = excluded.workspace_id
   `;
 }
@@ -1065,6 +1067,84 @@ export async function upsertCompanyProfile(profile: CompanyProfile): Promise<voi
       business_schedule=excluded.business_schedule,
       updated_at = excluded.updated_at
   `;
+}
+
+function rowToWhatsAppProfile(r: Record<string, unknown>): WhatsAppProfile {
+  const asIso = (value: unknown) =>
+    value instanceof Date ? value.toISOString() : value ? String(value) : undefined;
+  return {
+    workspaceId: r.workspace_id as string,
+    displayName: (r.display_name as string) ?? "",
+    logoUrl: (r.logo_url as string) ?? "",
+    about: (r.about as string) ?? "",
+    description: (r.description as string) ?? "",
+    website: (r.website as string) ?? "",
+    vertical: (r.vertical as string) ?? "",
+    senderSid: (r.sender_sid as string) || undefined,
+    syncStatus: (r.sync_status as WhatsAppProfile["syncStatus"]) ?? "pending",
+    syncError: (r.sync_error as string) || undefined,
+    syncedAt: asIso(r.synced_at),
+    updatedAt: asIso(r.updated_at) ?? new Date().toISOString(),
+  };
+}
+
+export async function getWhatsAppProfile(
+  workspaceId: string
+): Promise<WhatsAppProfile | undefined> {
+  if (!sql) return undefined;
+  const rows = await sql`
+    select * from whatsapp_profiles where workspace_id = ${workspaceId} limit 1
+  `;
+  return rows.length ? rowToWhatsAppProfile(rows[0]) : undefined;
+}
+
+/** Saves the client-editable fields. Sync state is recorded separately. */
+export async function upsertWhatsAppProfile(
+  workspaceId: string,
+  input: Pick<WhatsAppProfile, "displayName" | "logoUrl" | "about" | "description" | "website" | "vertical">
+): Promise<WhatsAppProfile | undefined> {
+  if (!sql) return undefined;
+  const rows = await sql`
+    insert into whatsapp_profiles
+      (workspace_id, display_name, logo_url, about, description, website, vertical, updated_at)
+    values (${workspaceId}, ${input.displayName}, ${input.logoUrl}, ${input.about},
+      ${input.description}, ${input.website}, ${input.vertical}, now())
+    on conflict (workspace_id) do update set
+      display_name = excluded.display_name, logo_url = excluded.logo_url,
+      about = excluded.about, description = excluded.description,
+      website = excluded.website, vertical = excluded.vertical,
+      updated_at = now()
+    returning *
+  `;
+  return rows.length ? rowToWhatsAppProfile(rows[0]) : undefined;
+}
+
+export async function recordWhatsAppProfileSync(
+  workspaceId: string,
+  result: { status: WhatsAppProfile["syncStatus"]; senderSid?: string; error?: string }
+): Promise<void> {
+  if (!sql) return;
+  await sql`
+    update whatsapp_profiles set
+      sync_status = ${result.status},
+      sender_sid = coalesce(${result.senderSid ?? null}, sender_sid),
+      sync_error = ${result.error ?? null},
+      synced_at = case when ${result.status}='synced' then now() else synced_at end
+    where workspace_id = ${workspaceId}
+  `;
+}
+
+/** The most recent approved WhatsApp sender provisioned for this workspace. */
+export async function getWorkspaceWhatsAppSenderSid(
+  workspaceId: string
+): Promise<string | undefined> {
+  if (!sql) return undefined;
+  const rows = await sql`
+    select whatsapp_sender_sid from bot_requests
+    where workspace_id = ${workspaceId} and whatsapp_sender_sid is not null
+    order by created_at desc limit 1
+  `;
+  return rows.length ? (rows[0].whatsapp_sender_sid as string) : undefined;
 }
 
 export async function getCompanyProfile(workspaceId: string): Promise<CompanyProfile | undefined> {

@@ -180,6 +180,25 @@ Running only `npm run dev` does not start the bot engine. For model-generated
 answers rather than the fast offline responder, set `AI_GATEWAY_API_KEY` (or
 `OPENAI_API_KEY`) in `.env` before starting both services.
 
+## Bot identity and WhatsApp branding
+
+Each workspace controls how its bot appears, and clients manage this for their
+own bot without staff involvement — agent editing is workspace-scoped, so no
+extra role is required.
+
+- **Agent name and profile picture** — set in the Agent Builder under Identity.
+  The picture must be a public `https` image URL; it is shown in the team inbox
+  and the website chat widget, falling back to initials when unset or unreachable.
+- **WhatsApp business profile** — `/dashboard/settings` holds the display name,
+  logo, about text, description, website, and industry.
+
+The WhatsApp profile only reaches customers once the workspace owns an approved
+WhatsApp sender. On Twilio's shared sandbox every chat shows Twilio's own name
+and picture regardless of what is saved here, so details entered on the sandbox
+are stored and pushed automatically when the workspace's own sender goes live.
+Meta reviews display-name changes before they appear to customers, so a
+successful save means "submitted and accepted", not "already visible".
+
 ## Private Business Copilot
 
 Owners, Admins, and Bookkeepers can open `/dashboard/business` to record
