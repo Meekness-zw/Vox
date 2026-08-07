@@ -14,6 +14,7 @@
     "db:migrate": "node --env-file=.env --experimental-strip-types scripts/apply-schema.mjs",
     "test:database": "node --env-file=.env --experimental-strip-types scripts/test-database.mjs",
     "test:inbox": "node --env-file=.env --experimental-strip-types scripts/test-inbox.mjs",
+    "test:strategist": "node --env-file=.env --experimental-strip-types scripts/test-strategist.mjs",
     "test:bookkeeping": "node --env-file=.env --experimental-strip-types scripts/test-bookkeeping.mjs",
     "test:deployments": "node --env-file=.env scripts/test-deployments.mjs"
   },

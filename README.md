@@ -199,6 +199,26 @@ are stored and pushed automatically when the workspace's own sender goes live.
 Meta reviews display-name changes before they appear to customers, so a
 successful save means "submitted and accepted", not "already visible".
 
+## Business strategist chat
+
+`/dashboard/business` opens with a private strategy chat where an owner can ask
+things like "where am I losing sales?" or "plan my posts for the next two
+weeks". Answers are grounded in that workspace's own company profile,
+aggregate bookkeeping totals, conversation activity, and previous analyses —
+never customer records or individual ledger rows, matching the research
+boundary below.
+
+Vox staff get the same engine at `/dashboard/admin/operations`, with a client
+picker so they can advise a specific workspace. The API pins everyone else to
+their own workspace: a supplied `workspaceId` is only honoured for emails in
+`VOX_ADMIN_EMAILS`. Access requires Owner, Admin, or Bookkeeper, since the
+strategist discusses finances.
+
+Web search is opt-in per message. Ordinary turns cost one model call with no
+search; ticking the box adds live market evidence with citations, and costs
+more. Set `VOX_STRATEGIST_MODEL` on Railway to override the model, and run
+`npm run test:strategist` to check the access guards.
+
 ## Private Business Copilot
 
 Owners, Admins, and Bookkeepers can open `/dashboard/business` to record

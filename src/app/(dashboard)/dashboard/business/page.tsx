@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { AccountingCurrencyForm, BookkeepingEntryForm, BusinessAnalysisForm } from "@/components/dashboard/business-copilot-forms";
+import { StrategistChat } from "@/components/dashboard/strategist-chat";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { getBookkeepingSummary, listBookkeepingEntries, listBusinessAnalyses } from "@/lib/business-operations";
 import { currencyFractionDigits, formatMinorMoney } from "@/lib/currency";
@@ -30,6 +31,7 @@ export default async function BusinessCopilotPage() {
         <h2 className="text-xl font-semibold">Private business operations</h2>
         <p className="mt-1 text-sm text-muted-foreground">Double-entry cashbook, evidence-based SWOT analysis, and cited sales research. This area is never exposed to callers or website visitors.</p>
       </div>
+      <StrategistChat />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Cash balance" value={formatMinorMoney(summary.cashCents, summary.currency)} />
         <StatCard label="Recorded revenue" value={formatMinorMoney(summary.revenueCents, summary.currency)} />

@@ -175,3 +175,68 @@ export async function requestBusinessAnalysis(input: {
     model: String(result.model || "unknown").slice(0, 100),
   };
 }
+
+export type StrategistSource = { title: string; url: string };
+export type StrategistAnswer = {
+  reply: string;
+  sources: StrategistSource[];
+  model: string;
+};
+
+/**
+ * Private strategy chat for a workspace owner. Context must already be
+ * aggregated by the caller: this never carries customer-level ledger rows or
+ * contact records off the platform.
+ */
+export async function requestStrategistReply(input: {
+  messages: BotMessage[];
+  businessContext: string;
+  financialSummary?: string;
+  operationsSummary?: string;
+  allowWebSearch?: boolean;
+}): Promise<StrategistAnswer> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl()}/v1/strategist`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        messages: input.messages,
+        business_context: input.businessContext,
+        financial_summary: input.financialSummary ?? "",
+        operations_summary: input.operationsSummary ?? "",
+        allow_web_search: Boolean(input.allowWebSearch),
+      }),
+      signal: AbortSignal.timeout(90_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new Error("The business strategist service is unavailable.", { cause: error });
+  }
+  if (!response.ok) {
+    await response.text();
+    throw new Error(
+      response.status === 503
+        ? "The strategist is not configured on the Python service. Add OPENAI_API_KEY on Railway."
+        : `The strategist could not answer (service status ${response.status}).`
+    );
+  }
+  const result = await response.json() as {
+    reply?: string;
+    sources?: { title?: string; url?: string }[];
+    model?: string;
+  };
+  if (!result.reply?.trim()) throw new Error("The strategist returned an empty reply.");
+  const sources = Array.isArray(result.sources)
+    ? result.sources.flatMap((source) => {
+        try {
+          const url = new URL(String(source?.url ?? ""));
+          if (url.protocol !== "https:" && url.protocol !== "http:") return [];
+          return [{ title: String(source?.title ?? "Source").slice(0, 300), url: url.toString() }];
+        } catch {
+          return [];
+        }
+      })
+    : [];
+  return { reply: result.reply.trim(), sources, model: String(result.model ?? "") };
+}

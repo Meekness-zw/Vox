@@ -69,6 +69,74 @@ class BotEngineTests(unittest.TestCase):
                 authorize(None)
             self.assertEqual(context.exception.status_code, 503)
 
+    def test_strategist_requires_model_key(self) -> None:
+        client = TestClient(app)
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=False):
+            response = client.post(
+                "/v1/strategist",
+                json={
+                    "messages": [{"role": "user", "content": "How do I grow sales?"}],
+                    "business_context": "A test repair company",
+                },
+            )
+        self.assertEqual(response.status_code, 503)
+
+    def test_strategist_answers_without_requiring_sources(self) -> None:
+        """Advice grounded in the owner's own numbers needs no web citation."""
+        client = TestClient(app)
+        provider_response = Mock(status_code=200)
+        provider_response.json.return_value = {
+            "model": "test-model",
+            "output": [{
+                "type": "message",
+                "content": [{
+                    "type": "output_text",
+                    "text": "Focus on repeat customers first.",
+                    "annotations": [],
+                }],
+            }],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider_response)
+        ) as post:
+            response = client.post(
+                "/v1/strategist",
+                json={
+                    "messages": [{"role": "user", "content": "How do I grow sales?"}],
+                    "business_context": "A test repair company",
+                    "financial_summary": "Revenue 100, expenses 60",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertIn("repeat customers", body["reply"])
+        self.assertEqual(body["sources"], [])
+        # Web search stays off unless the caller opts in, keeping cost predictable.
+        self.assertNotIn("tools", post.await_args.kwargs["json"])
+
+    def test_strategist_enables_web_search_on_request(self) -> None:
+        client = TestClient(app)
+        provider_response = Mock(status_code=200)
+        provider_response.json.return_value = {
+            "model": "test-model",
+            "output": [{
+                "type": "message",
+                "content": [{"type": "output_text", "text": "Market note.", "annotations": []}],
+            }],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider_response)
+        ) as post:
+            client.post(
+                "/v1/strategist",
+                json={
+                    "messages": [{"role": "user", "content": "What are competitors charging?"}],
+                    "business_context": "A test repair company",
+                    "allow_web_search": True,
+                },
+            )
+        self.assertEqual(post.await_args.kwargs["json"]["tools"][0]["type"], "web_search")
+
     def test_business_analysis_requires_model_key(self) -> None:
         client = TestClient(app)
         with patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=False):

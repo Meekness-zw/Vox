@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { isVoxAdmin } from "@/lib/admin";
-import { getOperationsSnapshot } from "@/lib/repository";
+import { getOperationsSnapshot, listAdminClients } from "@/lib/repository";
+import { AdminStrategist } from "@/components/dashboard/admin-strategist";
 
 export const dynamic = "force-dynamic";
 
@@ -21,10 +22,11 @@ export default async function OperationsPage() {
   if (!isVoxAdmin(session.email)) redirect("/dashboard");
   const botBase = process.env.VOX_BOT_SERVICE_URL ?? "http://127.0.0.1:8000";
   const appBase = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-  const [snapshot, railway, vercel] = await Promise.all([
+  const [snapshot, railway, vercel, clients] = await Promise.all([
     getOperationsSnapshot(),
     endpoint(new URL("/health", botBase).toString()),
     endpoint(new URL("/", appBase).toString()),
+    listAdminClients().catch(() => []),
   ]);
   const services = [
     { name: "Vercel application", ...vercel },
@@ -37,6 +39,10 @@ export default async function OperationsPage() {
     },
   ];
   return <><Topbar title="Operations" /><div className="space-y-6 p-4 sm:p-6">
+    <AdminStrategist clients={clients.map((client) => ({
+      workspaceId: client.workspaceId,
+      workspaceName: client.workspaceName,
+    }))} />
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
       <StatCard label="Active users" value={String(snapshot.users)} />
       <StatCard label="Active bots" value={String(snapshot.agents)} />
