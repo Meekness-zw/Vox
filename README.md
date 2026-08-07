@@ -161,6 +161,16 @@ accounts, the admin review queue, channels, and records. The Python service in
 `bot-service/` owns prompt construction, multilingual behavior, model calls,
 and bot generation.
 
+The brief at `/dashboard/request-bot` asks narrow, specific questions rather
+than one "tell us about your business" box, because prose produces a bot that
+cannot answer customers. It captures what the business does, who it serves,
+where it operates, services with prices, how customers pay, how they book, the
+questions customers ask most, and the things the bot must never say. Answers are
+composed by `src/lib/bot-brief.ts` into labelled sections under the stored
+`description` and `services` fields, which `/v1/build` reads back as the bot's
+knowledge. Optional answers left blank are dropped rather than stored as empty
+headings.
+
 Clients submit a brief at `/dashboard/request-bot`. Vox staff listed in
 `VOX_ADMIN_EMAILS` review it at `/dashboard/admin/requests`, generate a draft
 through Python, test and improve it in the existing Agent Builder, and then

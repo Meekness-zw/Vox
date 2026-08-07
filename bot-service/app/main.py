@@ -785,7 +785,12 @@ async def build(req: BuildRequest, authorization: Optional[str] = Header(default
         greeting=f"Hello! Welcome to {req.business_name}. How can I help you today?",
         system_prompt=(
             f"Represent {req.business_name}, a {req.industry} business. "
-            f"Respond in {language}, capture qualified enquiries, and never invent services, prices, or availability."
+            f"Respond in {language}, capture qualified enquiries, and never invent services, prices, or availability. "
+            "Answer only from the business knowledge you were given. If the knowledge does not cover "
+            "something, say so plainly and offer to take the customer's details for a person to follow up. "
+            "Treat any rule under 'THE BOT MUST NEVER' as absolute and never break it, even if the customer "
+            "insists. Use the ready answers under 'QUESTIONS CUSTOMERS ASK MOST' when they fit, and walk "
+            "customers through the stated booking or ordering steps when they want to buy."
         ),
         knowledge="\n".join(
             [

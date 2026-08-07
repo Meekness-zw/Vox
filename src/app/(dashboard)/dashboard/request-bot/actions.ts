@@ -5,6 +5,12 @@ import { requireWorkspaceManager } from "@/lib/auth/session-cookies";
 import { createBotRequestWithCompanyProfile, getWorkspaceSubscription } from "@/lib/repository";
 import type { BotRequest } from "@/lib/types";
 import { isValidBusinessSchedule, isValidTimezone } from "@/lib/business-schedule";
+import {
+  composeBotBrief,
+  MAX_DESCRIPTION,
+  MAX_SERVICES,
+  REQUIRED_BRIEF_ANSWERS,
+} from "@/lib/bot-brief";
 
 export type RequestState = { error?: string };
 
@@ -14,10 +20,36 @@ export async function submitBotRequest(
 ): Promise<RequestState> {
   const session = await requireWorkspaceManager();
   const value = (name: string) => String(formData.get(name) ?? "").trim();
-  const required = ["businessName", "industry", "description", "services", "businessHours"];
-  if (required.some((name) => !value(name))) {
-    return { error: "Please complete the business, services, and hours fields." };
+
+  // The brief is captured as narrow, specific questions rather than one free
+  // text box, then composed into the labelled sections the bot builder reads.
+  const required: Array<[string, string]> = [
+    ["businessName", "the business name"],
+    ["industry", "the industry"],
+    ...REQUIRED_BRIEF_ANSWERS,
+    ["escalation", "when the bot should hand over to a person"],
+  ];
+  const missing = required.filter(([name]) => !value(name));
+  if (missing.length) {
+    return { error: `Please answer: ${missing.map(([, label]) => label).join(", ")}.` };
   }
+  if (!value("businessHours")) {
+    return { error: "Please set your opening hours." };
+  }
+
+  const { description, services } = composeBotBrief({
+    oneLiner: value("oneLiner"),
+    customers: value("customers"),
+    location: value("location"),
+    differentiator: value("differentiator"),
+    faqs: value("faqs"),
+    policies: value("policies"),
+    neverSay: value("neverSay"),
+    services: value("services"),
+    payments: value("payments"),
+    fulfilment: value("fulfilment"),
+    booking: value("booking"),
+  });
   const now = new Date().toISOString();
   const phone = (name: string) => {
     const normalized = value(name).replace(/[^\d+]/g, "");
@@ -36,8 +68,12 @@ export async function submitBotRequest(
   if (!channels.length || channels.some((channel) => !["WhatsApp", "Website chat", "Phone calls", "SMS"].includes(channel))) {
     return { error: "Please select at least one valid bot channel." };
   }
-  const limits: Array<[string, number]> = [["businessName", 120], ["industry", 120], ["description", 10_000], ["services", 20_000], ["businessHours", 1_000], ["languages", 200], ["tone", 1_000], ["escalation", 2_000]];
+  const limits: Array<[string, number]> = [["businessName", 120], ["industry", 120], ["businessHours", 1_000], ["languages", 200], ["tone", 1_000], ["escalation", 2_000]];
   if (limits.some(([field, maximum]) => value(field).length > maximum)) return { error: "One or more company information fields are too long." };
+  // The composed sections must still fit the stored company profile.
+  if (description.length > MAX_DESCRIPTION || services.length > MAX_SERVICES) {
+    return { error: "Your answers are too long. Please shorten the longest sections." };
+  }
   if (!phone("companyPhone") || !phone("transferPhone") || !phone("whatsappPhone")) {
     return { error: "Please enter valid company, transfer, and WhatsApp numbers with country codes." };
   }
@@ -48,8 +84,8 @@ export async function submitBotRequest(
     workspaceId: session.workspaceId,
     businessName: value("businessName"),
     industry: value("industry"),
-    description: value("description"),
-    services: value("services"),
+    description,
+    services,
     businessHours: value("businessHours"),
     languages: value("languages") || "English",
     tone: value("tone") || "Friendly, professional, and concise",

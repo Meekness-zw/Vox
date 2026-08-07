@@ -6,6 +6,7 @@ const { isValidBusinessSchedule, isValidTimezone } = await import("../src/lib/bu
 const { signWidgetEmbed, verifyWidgetEmbed, widgetDomainAllowed } = await import("../src/lib/widget-auth.ts");
 const { currencyFractionDigits, majorToMinor } = await import("../src/lib/currency.ts");
 const { safeImageUrl, isAcceptableImageUrl } = await import("../src/lib/media-url.ts");
+const { composeBotBrief, REQUIRED_BRIEF_ANSWERS } = await import("../src/lib/bot-brief.ts");
 const {
   hasConfirmedHumanHandoff,
   handoffAcknowledgement,
@@ -80,5 +81,34 @@ assert.equal(safeImageUrl(undefined), null);
 assert.equal(isAcceptableImageUrl(""), true, "blank means no image, not invalid");
 assert.equal(isAcceptableImageUrl("https://cdn.example.com/a.png"), true);
 assert.equal(isAcceptableImageUrl("ftp://cdn.example.com/a.png"), false);
+
+const brief = composeBotBrief({
+  oneLiner: "We service and repair vehicles in Harare.",
+  customers: "Private car owners and taxi drivers.",
+  location: "42 Samora Machel Ave, Harare.",
+  differentiator: "",
+  faqs: "Q: Do you work on Hiace?\nA: Yes.",
+  policies: "",
+  neverSay: "Never quote gearbox work before inspection.",
+  services: "Full service — from $80",
+  payments: "EcoCash, USD cash.",
+  fulfilment: "   ",
+  booking: "Send the make, model and problem.",
+});
+// Answered sections appear under fixed headings the bot builder reads back.
+assert.match(brief.description, /^WHAT WE DO\nWe service and repair vehicles in Harare\./);
+assert.match(brief.description, /WHO WE SERVE\nPrivate car owners/);
+assert.match(brief.description, /QUESTIONS CUSTOMERS ASK MOST\nQ: Do you work on Hiace\?/);
+assert.match(brief.description, /THE BOT MUST NEVER\nNever quote gearbox work/);
+assert.match(brief.services, /^SERVICES AND PRICES\nFull service — from \$80/);
+assert.match(brief.services, /HOW CUSTOMERS PAY\nEcoCash, USD cash\./);
+assert.match(brief.services, /HOW TO BOOK OR ORDER\nSend the make, model and problem\./);
+// Blank and whitespace-only optional answers must not leave an empty heading.
+assert.equal(brief.description.includes("WHY CUSTOMERS CHOOSE US"), false);
+assert.equal(brief.description.includes("REFUNDS"), false);
+assert.equal(brief.services.includes("DELIVERY OR COLLECTION"), false);
+assert.equal(/\n\n\n/.test(brief.description), false, "no blank gaps between sections");
+assert.equal(REQUIRED_BRIEF_ANSWERS.length, 7);
+assert.equal(REQUIRED_BRIEF_ANSWERS.every(([, label]) => typeof label === "string" && label), true);
 
 console.log("core TypeScript assertions passed");
