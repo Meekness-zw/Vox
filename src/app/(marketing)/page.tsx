@@ -10,10 +10,12 @@ import {
   PhoneIncoming,
   Sparkles,
   Send,
+  Webhook,
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PricingCards } from "@/components/marketing/pricing-cards";
+import { INTEGRATION_MARKS } from "@/components/marketing/brand-marks";
 import { cn } from "@/lib/utils";
 
 const coreFeatures = [
@@ -67,15 +69,6 @@ const steps = [
   },
 ];
 
-const integrations = [
-  "Google Calendar",
-  "Twilio",
-  "WhatsApp",
-  "ElevenLabs",
-  "Supabase",
-  "CRM webhooks",
-];
-
 export default function LandingPage() {
   return (
     <>
@@ -122,15 +115,30 @@ export default function LandingPage() {
           <p className="text-center text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             Works with the tools you already use
           </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
-            {integrations.map((name) => (
-              <span
-                key={name}
-                className="text-base font-medium text-muted-foreground"
-              >
-                {name}
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-x-8 gap-y-5">
+            {INTEGRATION_MARKS.map((mark) => (
+              <span key={mark.name} className="flex items-center gap-2.5">
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  className="size-6 shrink-0"
+                  // A pure-black mark would disappear in dark mode, so those
+                  // follow the text colour instead of their brand value.
+                  style={{ fill: mark.hex === "#000000" ? "currentColor" : mark.hex }}
+                >
+                  <path d={mark.path} />
+                </svg>
+                <span className="text-base font-medium text-muted-foreground">
+                  {mark.name}
+                </span>
               </span>
             ))}
+            <span className="flex items-center gap-2.5">
+              <Webhook aria-hidden="true" className="size-6 shrink-0 text-muted-foreground" />
+              <span className="text-base font-medium text-muted-foreground">
+                CRM webhooks
+              </span>
+            </span>
           </div>
         </div>
       </section>
