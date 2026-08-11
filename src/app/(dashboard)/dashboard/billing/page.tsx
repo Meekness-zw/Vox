@@ -106,8 +106,10 @@ export default async function BillingPage({ searchParams }: {
           <CardHeader>
             <CardTitle>Invoices</CardTitle>
           </CardHeader>
-          <CardContent className="p-0">
-            <table className="w-full text-sm">
+          {/* Five padded columns cannot fit a phone, so the table scrolls
+              inside the card instead of widening the page. */}
+          <CardContent className="overflow-x-auto p-0">
+            <table className="w-full min-w-[560px] text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
                   <th className="px-5 py-3 font-medium">Invoice</th>

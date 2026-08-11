@@ -47,15 +47,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <div className="space-y-6 p-4 sm:p-6">
         {/* Team */}
         <Card>
-          <CardHeader className="flex-row items-center justify-between">
+          {/* The title and invite form only sit side by side once there is
+              room; on a phone they stack so the email field can go full width. */}
+          <CardHeader className="flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <CardTitle>Team management</CardTitle>
               <p className="text-sm text-muted-foreground">
                 Roles & permissions for your workspace
               </p>
             </div>
-            <form action={createInvitation} className="flex flex-wrap gap-2">
-              <Input name="email" type="email" placeholder="teammate@company.com" className="h-8 w-52" required />
+            <form action={createInvitation} className="flex w-full flex-wrap gap-2 sm:w-auto">
+              <Input name="email" type="email" placeholder="teammate@company.com" className="h-8 w-full min-w-0 sm:w-52" required />
               <select name="role" className="h-8 rounded-md border bg-background px-2 text-sm"><option>Agent</option><option>Bookkeeper</option><option>Admin</option></select>
               <Button size="sm">Create invite link</Button>
             </form>
@@ -63,12 +65,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <CardContent className="divide-y divide-border p-0">
             {team.map((m) => (
               <div key={m.email} className="flex items-center gap-3 px-5 py-3.5">
-                <div className="flex size-9 items-center justify-center rounded-full bg-accent text-sm font-medium text-accent-foreground">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-medium text-accent-foreground">
                   {m.name.slice(0, 1)}
                 </div>
+                {/* `min-w-0` alone only lets the box shrink; the address is one
+                    unbroken string, so it needs truncating to stay inside. */}
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{m.name}</div>
-                  <div className="text-xs text-muted-foreground">{m.email}</div>
+                  <div className="truncate text-sm font-medium">{m.name}</div>
+                  <div className="truncate text-xs text-muted-foreground">{m.email}</div>
                 </div>
                 {m.role === "Owner" ? <Badge variant="default">Owner</Badge> : <form action={manageTeamMember} className="flex items-center gap-2">
                   <input type="hidden" name="userId" value={m.id} />

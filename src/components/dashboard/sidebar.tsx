@@ -21,6 +21,7 @@ import {
   UsersRound,
   Activity,
   BriefcaseBusiness,
+  ChartNoAxesCombined,
 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { logout } from "@/lib/auth/actions";
@@ -35,6 +36,7 @@ const nav = [
   { href: "/dashboard/documents", label: "Documents", icon: Files },
   { href: "/dashboard/knowledge", label: "Knowledge Base", icon: BookOpen },
   { href: "/dashboard/business", label: "Business Copilot", icon: BriefcaseBusiness },
+  { href: "/dashboard/strategy", label: "Growth Studio", icon: ChartNoAxesCombined },
   { href: "/dashboard/sms", label: "SMS Messaging", icon: Send },
 ];
 
@@ -81,7 +83,7 @@ export function Sidebar({
   const isActive = (href: string, exact?: boolean) =>
     exact ? pathname === href : pathname === href || pathname.startsWith(href + "/");
   const visibleNav = nav.filter((item) => {
-    if (item.href === "/dashboard/business") return ["Owner", "Admin", "Bookkeeper"].includes(role ?? "");
+    if (item.href === "/dashboard/business" || item.href === "/dashboard/strategy") return ["Owner", "Admin", "Bookkeeper"].includes(role ?? "");
     if (item.href === "/dashboard/conversations") return ["Owner", "Admin", "Agent"].includes(role ?? "");
     return true;
   });
@@ -93,11 +95,14 @@ export function Sidebar({
   ] : [];
 
   return (
-    <><aside className="hidden w-64 shrink-0 flex-col border-r border-border bg-card lg:flex">
-      <div className="flex h-16 items-center border-b border-border px-5">
+    // The rail is pinned to the viewport so it stays put while the page
+    // scrolls. `self-start` stops the flex row stretching it, which would
+    // otherwise leave `sticky` no room to travel within.
+    <><aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col self-start border-r border-border bg-card lg:flex">
+      <div className="flex h-16 shrink-0 items-center border-b border-border px-5">
         <Logo />
       </div>
-      <nav className="flex-1 space-y-1 p-3">
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
         <SidebarItem href="/dashboard/request-bot" label="Request a bot" icon={ClipboardPlus} active={isActive("/dashboard/request-bot")} />
         {visibleNav.map((item) => (
           <SidebarItem key={item.href} {...item} active={isActive(item.href, item.exact)} />
@@ -115,7 +120,7 @@ export function Sidebar({
           <SidebarItem key={item.href} {...item} active={isActive(item.href)} />
         ))}
       </nav>
-      <div className="border-t border-border p-3">
+      <div className="shrink-0 border-t border-border p-3">
         <a
           href="mailto:support@vox.ai"
           className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
