@@ -4,6 +4,7 @@ import { Topbar } from "@/components/dashboard/topbar";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { SystemStatus } from "@/components/dashboard/system-status";
 import { VolumeChart, OutcomeChart } from "@/components/dashboard/charts";
+import { VOLUME_SERIES } from "@/lib/chart-colors";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { listConversations } from "@/lib/repository";
@@ -66,10 +67,10 @@ export default async function OverviewPage() {
               </div>
               <div className="flex items-center gap-4 text-xs">
                 <span className="flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-primary" /> Calls
+                  <span className="size-2 rounded-full" style={{ background: VOLUME_SERIES.calls }} /> Calls
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-[#b9a6ff]" /> Chats
+                  <span className="size-2 rounded-full" style={{ background: VOLUME_SERIES.chats }} /> Chats
                 </span>
               </div>
             </CardHeader>

@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  Area,
-  AreaChart,
   CartesianGrid,
   Cell,
+  Line,
+  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -12,9 +12,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { VOLUME_SERIES } from "@/lib/chart-colors";
 
 type VolumePoint = { day: string; calls: number; chats: number };
 type OutcomePoint = { name: string; value: number; color: string };
+
+const formatCount = (value: number) => new Intl.NumberFormat("en-US").format(value);
 
 const tooltipStyle = {
   borderRadius: 8,
@@ -24,21 +27,42 @@ const tooltipStyle = {
   fontSize: 12,
 };
 
+type TooltipEntry = { name?: string; dataKey?: string; value?: number };
+
+/** Values and labels stay in text colours; the swatch alone carries identity. */
+function VolumeTooltip({ active, payload, label }: {
+  active?: boolean;
+  payload?: TooltipEntry[];
+  label?: string;
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-sm">
+      <div className="mb-1.5 font-medium text-foreground">{label}</div>
+      <div className="space-y-1">
+        {payload.map((entry) => (
+          <div key={entry.dataKey} className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-full"
+              style={{ background: VOLUME_SERIES[entry.dataKey as keyof typeof VOLUME_SERIES] }}
+            />
+            <span className="text-muted-foreground">{entry.name}</span>
+            <span className="ml-auto font-medium tabular-nums text-foreground">
+              {formatCount(entry.value ?? 0)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function VolumeChart({ data }: { data: VolumePoint[] }) {
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-        <defs>
-          <linearGradient id="calls" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#6d4aff" stopOpacity={0.35} />
-            <stop offset="100%" stopColor="#6d4aff" stopOpacity={0} />
-          </linearGradient>
-          <linearGradient id="chats" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#b9a6ff" stopOpacity={0.35} />
-            <stop offset="100%" stopColor="#b9a6ff" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+      <LineChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
         <XAxis
           dataKey="day"
           tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
@@ -47,29 +71,37 @@ export function VolumeChart({ data }: { data: VolumePoint[] }) {
           interval={1}
         />
         <YAxis
+          orientation="left"
+          allowDecimals={false}
+          tickFormatter={formatCount}
           tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
           tickLine={false}
           axisLine={false}
-          width={36}
+          width={40}
         />
-        <Tooltip contentStyle={tooltipStyle} />
-        <Area
-          type="monotone"
-          dataKey="chats"
-          name="Chats"
-          stroke="#b9a6ff"
-          strokeWidth={2}
-          fill="url(#chats)"
+        <Tooltip
+          content={<VolumeTooltip />}
+          cursor={{ stroke: "var(--border)", strokeWidth: 1 }}
         />
-        <Area
+        <Line
           type="monotone"
           dataKey="calls"
           name="Calls"
-          stroke="#6d4aff"
+          stroke={VOLUME_SERIES.calls}
           strokeWidth={2}
-          fill="url(#calls)"
+          dot={false}
+          activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
         />
-      </AreaChart>
+        <Line
+          type="monotone"
+          dataKey="chats"
+          name="Chats"
+          stroke={VOLUME_SERIES.chats}
+          strokeWidth={2}
+          dot={false}
+          activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
+        />
+      </LineChart>
     </ResponsiveContainer>
   );
 }
