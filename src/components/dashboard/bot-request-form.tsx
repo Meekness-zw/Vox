@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { Loader2, Send } from "lucide-react";
+import { createContext, useActionState, useContext, useState } from "react";
+import { FileCheck2, Loader2, Send, Upload } from "lucide-react";
 import { submitBotRequest } from "@/app/(dashboard)/dashboard/request-bot/actions";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { BusinessScheduleFields } from "@/components/dashboard/business-schedule-fields";
+import { cn } from "@/lib/utils";
 
 /**
  * Onboarding brief for a new bot. The questions are deliberately narrow: a
@@ -15,8 +16,11 @@ import { BusinessScheduleFields } from "@/components/dashboard/business-schedule
  */
 export function BotRequestForm() {
   const [state, action, pending] = useActionState(submitBotRequest, {});
+  const [prefilled, setPrefilled] = useState<Record<string, string>>({});
   return (
     <form action={action} className="space-y-8">
+      <DocumentPrefill onFields={setPrefilled} />
+      <PrefillContext.Provider value={prefilled}>
       <Section
         title="1. The business"
         blurb="This teaches the bot who it is speaking for."
@@ -120,13 +124,99 @@ export function BotRequestForm() {
           </div>
         </fieldset>
       </Section>
+      </PrefillContext.Provider>
 
       {state.error && <p className="text-sm text-danger">{state.error}</p>}
       <Button type="submit" disabled={pending}>
         {pending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-        Send to Vox for review
+        Send to Auvryx for review
       </Button>
     </form>
+  );
+}
+
+/** Answers read from an uploaded document, keyed by field name. */
+const PrefillContext = createContext<Record<string, string>>({});
+
+/**
+ * Lets a client upload something they already have — a profile, price list,
+ * brochure, or a photo of one — and fills in whatever it answers. Anything the
+ * document does not cover is left blank on purpose rather than guessed, so the
+ * client only types what is genuinely missing.
+ */
+function DocumentPrefill({ onFields }: { onFields: (fields: Record<string, string>) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ filled: number; total: number; name: string } | null>(null);
+
+  async function read(file: File) {
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/bot-brief/extract", { method: "POST", body });
+      const data = await response.json() as {
+        error?: string; fields?: Record<string, string>; filled?: number; total?: number;
+      };
+      if (!response.ok) throw new Error(data.error || "Could not read that document.");
+      onFields(data.fields ?? {});
+      setResult({ filled: data.filled ?? 0, total: data.total ?? 0, name: file.name });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not read that document.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-dashed p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Upload className="size-4 text-primary" aria-hidden="true" />
+            Short on time? Upload what you already have
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            A company profile, price list, brochure — or a clear photo of one. We read it and fill in
+            what it answers. Anything it does not cover stays blank for you, and nothing is invented.
+          </p>
+        </div>
+        <label className={cn(
+          buttonVariants({ variant: "secondary", size: "sm" }),
+          "shrink-0 cursor-pointer",
+          busy && "pointer-events-none opacity-60"
+        )}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+          {busy ? "Reading…" : "Choose file"}
+          <input
+            type="file"
+            className="sr-only"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,application/pdf,image/*,text/plain"
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Clear the input so re-picking the same file still fires.
+              e.target.value = "";
+              if (file) void read(file);
+            }}
+          />
+        </label>
+      </div>
+      <p aria-live="polite" className="mt-3 text-sm">
+        {error && <span className="text-danger">{error}</span>}
+        {!error && result && (
+          <span className="text-muted-foreground">
+            Read <strong className="text-foreground">{result.name}</strong> and filled{" "}
+            <strong className="text-foreground">{result.filled}</strong> of {result.total} answers.
+            {result.filled < result.total &&
+              " Check them, then complete the rest — they are marked below."}
+            {result.filled === 0 && " Nothing usable was found, so please fill the form in yourself."}
+          </span>
+        )}
+      </p>
+    </div>
   );
 }
 
@@ -153,12 +243,46 @@ function PhoneField({ name, label }: { name: string; label: string }) {
   </div></div>;
 }
 
+/** Marks an answer that came from the upload, so the client knows to check it. */
+function FromDocument() {
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+      <FileCheck2 className="size-3" aria-hidden="true" />
+      From your document — check it
+    </span>
+  );
+}
+
+/** Marks a required answer the document did not cover. */
+function StillNeeded() {
+  return (
+    <span className="ml-2 text-[10px] font-medium uppercase tracking-wide text-warning">
+      Still needed
+    </span>
+  );
+}
+
 function Field({ label, name, placeholder, max }: {
   label: string; name: string; placeholder: string; max: number;
 }) {
+  const prefills = useContext(PrefillContext);
+  const prefill = prefills[name] ?? "";
   return <div className="space-y-1.5">
-    <Label htmlFor={name}>{label}</Label>
-    <Input id={name} name={name} placeholder={placeholder} maxLength={max} required />
+    <Label htmlFor={name}>
+      {label}
+      {prefill && <FromDocument />}
+      {!prefill && Object.keys(prefills).length > 0 && <StillNeeded />}
+    </Label>
+    <Input
+      key={prefill ? "prefilled" : "blank"}
+      defaultValue={prefill}
+      id={name}
+      name={name}
+      placeholder={placeholder}
+      maxLength={max}
+      required
+      className={cn(prefill && "border-primary/50 bg-primary/5")}
+    />
   </div>;
 }
 
@@ -166,14 +290,30 @@ function Area({ label, name, placeholder, help, example, rows = 4, max, optional
   label: string; name: string; placeholder: string; help?: string; example?: string;
   rows?: number; max: number; optional?: boolean;
 }) {
+  const prefill = useContext(PrefillContext)[name] ?? "";
+  const anyPrefill = Object.keys(useContext(PrefillContext)).length > 0;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={name}>
         {label}
         {optional && <span className="ml-2 text-xs font-normal text-muted-foreground">Optional</span>}
+        {prefill && <FromDocument />}
+        {!prefill && anyPrefill && !optional && <StillNeeded />}
       </Label>
       {help && <p className="text-xs text-muted-foreground">{help}</p>}
-      <Textarea id={name} name={name} placeholder={placeholder} rows={rows} maxLength={max} required={!optional} />
+      <Textarea
+        // Remount when a document supplies a value so defaultValue takes effect
+        // while the field stays uncontrolled and freely editable afterwards.
+        key={prefill ? "prefilled" : "blank"}
+        defaultValue={prefill}
+        id={name}
+        name={name}
+        placeholder={placeholder}
+        rows={rows}
+        maxLength={max}
+        required={!optional}
+        className={cn(prefill && "border-primary/50 bg-primary/5")}
+      />
       {example && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none hover:text-foreground">See a good example</summary>

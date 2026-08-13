@@ -240,3 +240,45 @@ export async function requestStrategistReply(input: {
     : [];
   return { reply: result.reply.trim(), sources, model: String(result.model ?? "") };
 }
+
+export type ExtractedBrief = { fields: Record<string, string>; model: string };
+
+/**
+ * Reads a client's own document (PDF, image or text) and returns the
+ * onboarding answers it contains. Fields the document does not answer are
+ * simply absent, which the form shows as still needing the client.
+ */
+export async function extractBriefFromDocument(input: {
+  filename?: string;
+  mimeType?: string;
+  fileBase64?: string;
+  text?: string;
+}): Promise<ExtractedBrief> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl()}/v1/extract-brief`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        filename: input.filename ?? "",
+        mime_type: input.mimeType ?? "",
+        file_base64: input.fileBase64 ?? "",
+        text: input.text ?? "",
+      }),
+      signal: AbortSignal.timeout(120_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new Error("The document reader is unavailable right now.", { cause: error });
+  }
+  if (!response.ok) {
+    await response.text();
+    throw new Error(
+      response.status === 503
+        ? "Document reading is not configured. Add OPENAI_API_KEY on the bot service."
+        : "We couldn't read that document. Try a clearer file, or fill the form in yourself."
+    );
+  }
+  const result = (await response.json()) as Partial<ExtractedBrief>;
+  return { fields: result.fields ?? {}, model: result.model ?? "" };
+}

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.main import (
     AgentConfig,
+    MAX_BODY_BYTES,
     Message,
     ReplyRequest,
     app,
@@ -44,10 +45,11 @@ class BotEngineTests(unittest.TestCase):
         self.assertIn("research_connected", health.json())
         self.assertIn("research_model", health.json())
         self.assertEqual(client.get("/health", headers={"host": "bad/host"}).status_code, 400)
+        # Declared length only, so the limit is checked without allocating it.
         oversized = client.post(
             "/v1/reply",
             content=b"{}",
-            headers={"content-length": "2000001"},
+            headers={"content-length": str(MAX_BODY_BYTES + 1)},
         )
         self.assertEqual(oversized.status_code, 413)
 
@@ -136,6 +138,101 @@ class BotEngineTests(unittest.TestCase):
                 },
             )
         self.assertEqual(post.await_args.kwargs["json"]["tools"][0]["type"], "web_search")
+
+    def test_extract_brief_requires_input(self) -> None:
+        client = TestClient(app)
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False):
+            response = client.post("/v1/extract-brief", json={})
+        self.assertEqual(response.status_code, 400)
+
+    def test_extract_brief_requires_model_key(self) -> None:
+        client = TestClient(app)
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=False):
+            response = client.post("/v1/extract-brief", json={"text": "We fix cars."})
+        self.assertEqual(response.status_code, 503)
+
+    def test_extract_brief_drops_unanswered_fields(self) -> None:
+        """A document that answers little must not be padded with guesses."""
+        client = TestClient(app)
+        provider = Mock(status_code=200)
+        provider.json.return_value = {
+            "model": "test-model",
+            "output": [{
+                "type": "message",
+                "content": [{
+                    "type": "output_text",
+                    "text": '{"businessName":"Moyo Auto","industry":"Repairs",'
+                            '"oneLiner":"","customers":"   ","services":"Full service $80",'
+                            '"unknownKey":"ignored"}',
+                    "annotations": [],
+                }],
+            }],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ):
+            response = client.post("/v1/extract-brief", json={"text": "Moyo Auto, repairs."})
+        self.assertEqual(response.status_code, 200)
+        fields = response.json()["fields"]
+        self.assertEqual(fields["businessName"], "Moyo Auto")
+        self.assertEqual(fields["services"], "Full service $80")
+        # Empty and whitespace answers are omitted so the form shows them as
+        # still needing the client, and unknown keys never pass through.
+        self.assertNotIn("oneLiner", fields)
+        self.assertNotIn("customers", fields)
+        self.assertNotIn("unknownKey", fields)
+
+    def test_extract_brief_sends_pdf_as_file_input(self) -> None:
+        client = TestClient(app)
+        provider = Mock(status_code=200)
+        provider.json.return_value = {
+            "model": "test-model",
+            "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": '{"businessName":"X"}', "annotations": []}]}],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            client.post("/v1/extract-brief", json={
+                "filename": "profile.pdf",
+                "mime_type": "application/pdf",
+                "file_base64": "JVBERi0xLjQK",
+            })
+        content = post.await_args.kwargs["json"]["input"][0]["content"]
+        kinds = [c["type"] for c in content]
+        self.assertIn("input_file", kinds)
+        self.assertTrue(content[1]["file_data"].startswith("data:application/pdf;base64,"))
+
+    def test_extract_brief_sends_image_as_image_input(self) -> None:
+        client = TestClient(app)
+        provider = Mock(status_code=200)
+        provider.json.return_value = {
+            "model": "test-model",
+            "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": '{"businessName":"X"}', "annotations": []}]}],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            client.post("/v1/extract-brief", json={
+                "filename": "flyer.png", "mime_type": "image/png", "file_base64": "iVBORw0KGgo=",
+            })
+        content = post.await_args.kwargs["json"]["input"][0]["content"]
+        self.assertIn("input_image", [c["type"] for c in content])
+
+    def test_extract_brief_rejects_non_json_reply(self) -> None:
+        client = TestClient(app)
+        provider = Mock(status_code=200)
+        provider.json.return_value = {
+            "model": "test-model",
+            "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "I could not read that.", "annotations": []}]}],
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ):
+            response = client.post("/v1/extract-brief", json={"text": "hello"})
+        self.assertEqual(response.status_code, 502)
 
     def test_business_analysis_requires_model_key(self) -> None:
         client = TestClient(app)

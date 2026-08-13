@@ -21,6 +21,21 @@ export type BotBriefAnswers = {
   booking: string;
 };
 
+/**
+ * Every brief answer a client can supply, including the ones the bot builder
+ * reads indirectly. Used to bound what an uploaded document is allowed to
+ * pre-fill, so an unexpected key can never reach the form.
+ */
+export const BRIEF_FIELD_KEYS = [
+  "businessName", "industry",
+  "oneLiner", "customers", "location", "differentiator",
+  "services", "payments", "fulfilment", "booking",
+  "faqs", "policies", "neverSay",
+  "languages", "tone", "escalation",
+] as const;
+
+export type BriefFieldKey = (typeof BRIEF_FIELD_KEYS)[number];
+
 /** Answers that materially change whether the bot can serve a customer. */
 export const REQUIRED_BRIEF_ANSWERS: Array<[keyof BotBriefAnswers, string]> = [
   ["oneLiner", "what the business does"],
