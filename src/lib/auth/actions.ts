@@ -19,12 +19,40 @@ export type AuthState = { error?: string };
 const DEMO_EMAIL = "demo@vox.ai";
 const DEMO_PASSWORD = "demo1234";
 
+/** True when the error is the database being unreachable rather than a bug. */
+function isDatabaseUnavailable(error: unknown) {
+  const code = (error as { code?: string } | null)?.code ?? "";
+  return [
+    "CONNECT_TIMEOUT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
+    "ENOTFOUND", "EAI_AGAIN", "CONNECTION_CLOSED", "CONNECTION_ENDED",
+  ].includes(code);
+}
+
+const UNAVAILABLE = "We can't reach the account service right now. Please try again in a moment.";
+
+/**
+ * Throttles sign-in and sign-up attempts per IP and email.
+ *
+ * The counter lives in the database, so it fails open when the database is
+ * unreachable. That grants an attacker nothing: every credential check below
+ * needs the same database and will fail too. Failing closed would instead lock
+ * every real user out behind a misleading "too many attempts" message during a
+ * blip.
+ */
 async function allowAuthAttempt(scope: string, email: string, limit: number) {
   if (!isDbEnabled) return true;
   const requestHeaders = await headers();
   const ip = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   const identity = createHash("sha256").update(`${ip}:${email}`).digest("hex").slice(0, 32);
-  return consumeWidgetRateLimit(`auth:${scope}`, identity, limit);
+  try {
+    return await consumeWidgetRateLimit(`auth:${scope}`, identity, limit);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) {
+      console.error(`Auth rate limit unavailable for ${scope}; allowing through`, error);
+      return true;
+    }
+    throw error;
+  }
 }
 
 export async function login(
@@ -57,7 +85,18 @@ export async function login(
     };
   }
 
-  const user = await findUserByEmail(email);
+  let user;
+  try {
+    user = await findUserByEmail(email);
+  } catch (error) {
+    // A database outage is not a credential problem, and saying "invalid email
+    // or password" would send people off resetting a password that works.
+    if (isDatabaseUnavailable(error)) {
+      console.error("Sign-in lookup failed", error);
+      return { error: UNAVAILABLE };
+    }
+    throw error;
+  }
   if (!user || user.status !== "active" || !verifyPassword(password, user.passwordHash)) {
     return { error: "Invalid email or password." };
   }
@@ -99,8 +138,16 @@ export async function signup(
       error: "Sign-up requires a database. In demo mode, use demo@vox.ai / demo1234.",
     };
   }
-  if (await findUserByEmail(email)) {
-    return { error: "An account with that email already exists." };
+  try {
+    if (await findUserByEmail(email)) {
+      return { error: "An account with that email already exists." };
+    }
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) {
+      console.error("Sign-up lookup failed", error);
+      return { error: UNAVAILABLE };
+    }
+    throw error;
   }
 
   let user;
@@ -116,6 +163,10 @@ export async function signup(
     // for the same email race each other.
     if (error instanceof Error && /unique|duplicate/i.test(error.message)) {
       return { error: "An account with that email already exists." };
+    }
+    if (isDatabaseUnavailable(error)) {
+      console.error("Sign-up create failed", error);
+      return { error: UNAVAILABLE };
     }
     throw error;
   }

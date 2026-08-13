@@ -16,6 +16,10 @@ export const sql = connectionString
       ssl: "require",
       max: 5,
       idle_timeout: 20,
+      // A cold pooler connect measures around 2-3s, so allow headroom but
+      // still fail well inside a request rather than hanging on the default
+      // 30s. Callers that must survive an outage catch the error themselves.
+      connect_timeout: 10,
       // Supabase's transaction-mode Supavisor pooler (port 6543) does not
       // support prepared statements. Disabling them also works with direct
       // and session-mode connections, so one DATABASE_URL works everywhere.
@@ -172,6 +176,10 @@ select 'legacy_' || md5(c.id || ':' || item.ordinality::text),c.workspace_id,c.i
 from conversations c
 cross join lateral jsonb_array_elements(c.transcript) with ordinality as item(value,ordinality)
 where jsonb_typeof(c.transcript)='array' and btrim(coalesce(item.value->>'text',''))<>''
+  and not exists (
+    select 1 from conversation_messages existing
+    where existing.workspace_id=c.workspace_id and existing.conversation_id=c.id
+  )
 on conflict do nothing;
 update conversations c set
   last_message_at=coalesce((select m.created_at from conversation_messages m
@@ -452,6 +460,96 @@ create table if not exists business_research_usage (
   last_started_at timestamptz not null default now()
 );
 
+-- Private strategist history and approval-controlled social publishing.
+create table if not exists strategist_messages (
+  id text primary key,
+  workspace_id text not null,
+  user_id text,
+  role text not null,
+  content text not null,
+  sources jsonb not null default '[]'::jsonb,
+  model text,
+  created_at timestamptz not null default now()
+);
+create index if not exists strategist_messages_ws_idx
+  on strategist_messages (workspace_id, created_at desc);
+
+create table if not exists social_connections (
+  id text primary key,
+  workspace_id text not null,
+  provider text not null,
+  account_type text not null,
+  provider_account_id text not null,
+  account_name text not null,
+  access_token_encrypted text not null,
+  refresh_token_encrypted text,
+  token_expires_at timestamptz,
+  scopes jsonb not null default '[]'::jsonb,
+  metadata jsonb not null default '{}'::jsonb,
+  status text not null default 'active',
+  auto_publish_enabled boolean not null default false,
+  connected_by text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (workspace_id, provider, provider_account_id)
+);
+create unique index if not exists social_connections_id_ws_unique
+  on social_connections (id,workspace_id);
+create index if not exists social_connections_ws_idx
+  on social_connections (workspace_id,status,updated_at desc);
+
+create table if not exists social_posts (
+  id text primary key,
+  workspace_id text not null,
+  title text not null,
+  content text not null,
+  media_url text,
+  status text not null default 'draft',
+  scheduled_at timestamptz,
+  created_by text not null,
+  approved_by text,
+  approved_at timestamptz,
+  published_at timestamptz,
+  last_error text,
+  attempt_count integer not null default 0,
+  claimed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists social_posts_id_ws_unique on social_posts (id,workspace_id);
+create index if not exists social_posts_schedule_idx
+  on social_posts (status,scheduled_at) where status='scheduled';
+create index if not exists social_posts_ws_idx
+  on social_posts (workspace_id,scheduled_at desc,created_at desc);
+
+create table if not exists social_post_targets (
+  id text primary key,
+  workspace_id text not null,
+  post_id text not null,
+  connection_id text not null,
+  status text not null default 'pending',
+  provider_post_id text,
+  provider_url text,
+  attempt_count integer not null default 0,
+  last_error text,
+  published_at timestamptz,
+  updated_at timestamptz not null default now(),
+  unique (post_id,connection_id)
+);
+create index if not exists social_post_targets_post_idx
+  on social_post_targets (workspace_id,post_id);
+
+create table if not exists strategist_automation_settings (
+  workspace_id text primary key,
+  enabled boolean not null default false,
+  approval_mode text not null default 'always_review',
+  timezone text not null default 'Africa/Harare',
+  posting_days jsonb not null default '[1,3,5]'::jsonb,
+  posting_time time not null default '10:00',
+  updated_by text not null,
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists bot_requests (
   id text primary key,
   workspace_id text not null,
@@ -696,6 +794,30 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   alter table business_research_usage add constraint business_research_usage_count_check check (request_count >= 0);
 exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table strategist_messages add constraint strategist_messages_role_check check (role in ('user','assistant'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_connections add constraint social_connections_provider_check check (provider in ('facebook','instagram','linkedin','x','tiktok'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_connections add constraint social_connections_status_check check (status in ('active','expired','revoked','error'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_posts add constraint social_posts_status_check check (status in ('draft','pending_approval','approved','scheduled','publishing','published','partially_published','failed','cancelled'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_posts add constraint social_posts_attempt_check check (attempt_count >= 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_post_targets add constraint social_post_targets_status_check check (status in ('pending','publishing','published','failed','cancelled'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_post_targets add constraint social_post_targets_attempt_check check (attempt_count >= 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table strategist_automation_settings add constraint strategist_automation_approval_check check (approval_mode in ('always_review','approved_only'));
+exception when duplicate_object then null; end $$;
 
 do $$ begin
   alter table users add constraint users_workspace_fk foreign key (workspace_id) references workspaces(id) on delete cascade;
@@ -731,7 +853,8 @@ do $$ declare table_name text; begin
     'team_invitations','widget_configs','crm_connections','crm_deliveries','audit_events',
     'accounting_settings','accounting_accounts','journal_entries','journal_lines','business_analyses',
     'business_research_usage','conversation_messages','conversation_notes','conversation_reads',
-    'inbox_notifications'
+    'inbox_notifications','strategist_messages','social_connections','social_posts',
+    'social_post_targets','strategist_automation_settings'
   ] loop
     begin
       execute format(
@@ -791,6 +914,14 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   alter table journal_lines add constraint journal_lines_account_workspace_fk
     foreign key (account_id,workspace_id) references accounting_accounts(id,workspace_id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_post_targets add constraint social_post_targets_post_workspace_fk
+    foreign key (post_id,workspace_id) references social_posts(id,workspace_id) on delete cascade;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table social_post_targets add constraint social_post_targets_connection_workspace_fk
+    foreign key (connection_id,workspace_id) references social_connections(id,workspace_id) on delete cascade;
 exception when duplicate_object then null; end $$;
 
 -- A posted journal is valid only when total debits equal total credits. The
@@ -897,6 +1028,11 @@ alter table conversation_messages enable row level security;
 alter table conversation_notes enable row level security;
 alter table conversation_reads enable row level security;
 alter table inbox_notifications enable row level security;
+alter table strategist_messages enable row level security;
+alter table social_connections enable row level security;
+alter table social_posts enable row level security;
+alter table social_post_targets enable row level security;
+alter table strategist_automation_settings enable row level security;
 `;
 
 export async function initSchema() {
