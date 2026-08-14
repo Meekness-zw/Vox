@@ -46,11 +46,11 @@ export function WidgetClient({ token, title, welcome, color, embedProof, botName
           token,
           embedProof,
           conversationId,
-          threadToken: threadTokenRef.current,
           after: String(cursorRef.current),
         });
         const response = await fetch(`/api/widget/chat?${params}`, {
           cache: "no-store",
+          headers: { "x-vox-thread-token": threadTokenRef.current },
         });
         if (response.ok) {
           const data = await response.json() as {

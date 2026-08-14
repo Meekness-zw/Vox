@@ -137,6 +137,7 @@ export async function handleTwilioInboundMessage(req: Request, channel: Messagin
 
     const rows = await listConversationMessages(conversationId, route.workspaceId, {
       limit: MAX_THREAD_TURNS,
+      latest: true,
       customerVisibleOnly: true,
     });
     const history = publicHistory(rows);

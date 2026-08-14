@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Globe, Loader2, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,6 +37,19 @@ export function StrategistChat({ workspaceId, heading = "Business strategist" }:
   const endRef = useRef<HTMLDivElement>(null);
   const turnCounter = useRef(0);
   const nextId = (role: string) => `${role}_${(turnCounter.current += 1)}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    void fetch(`/api/strategist${query}`, { cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json() as { messages?: Turn[]; error?: string };
+        if (!response.ok) throw new Error(data.error || "Strategy history could not be loaded.");
+        if (!cancelled && Array.isArray(data.messages)) setTurns(data.messages);
+      })
+      .catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Strategy history could not be loaded."); });
+    return () => { cancelled = true; };
+  }, [workspaceId]);
 
   async function ask(question: string) {
     const text = question.trim();

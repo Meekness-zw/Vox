@@ -1696,7 +1696,7 @@ export async function ensureInboxConversation(
 export async function listConversationMessages(
   conversationId: string,
   workspaceId: string,
-  options: { afterSequence?: number; limit?: number; customerVisibleOnly?: boolean } = {}
+  options: { afterSequence?: number; limit?: number; customerVisibleOnly?: boolean; latest?: boolean } = {}
 ): Promise<ConversationMessage[]> {
   const after = Math.max(0, Math.floor(options.afterSequence ?? 0));
   const limit = Math.min(500, Math.max(1, Math.floor(options.limit ?? 200)));
@@ -1706,9 +1706,20 @@ export async function listConversationMessages(
     const messages: ConversationMessage[] = record && "messages" in record
       ? record.messages as ConversationMessage[]
       : record ? demoInboxRecord(record, workspaceId).messages : [];
-    return messages.filter((message) =>
+    const filtered = messages.filter((message) =>
       message.sequence > after && (!options.customerVisibleOnly || message.authorType !== "system")
-    ).slice(0, limit);
+    );
+    return options.latest ? filtered.slice(-limit) : filtered.slice(0, limit);
+  }
+  if (options.latest) {
+    const rows = await sql`
+      select * from conversation_messages
+      where workspace_id=${workspaceId} and conversation_id=${conversationId}
+        and sequence_no > ${after}
+        and (${Boolean(options.customerVisibleOnly)}=false or author_type<>'system')
+      order by sequence_no desc limit ${limit}
+    `;
+    return rows.map(rowToConversationMessage).reverse();
   }
   const rows = await sql`
     select * from conversation_messages
@@ -1757,9 +1768,14 @@ export async function appendConversationMessage(
     if (record.inboxStatus === "resolved" && direction === "inbound") {
       record.inboxStatus = "ai_active";
       record.botMode = "active";
+      record.priority = "normal";
+      record.assignedUserId = undefined;
+      record.handoffReason = undefined;
+      record.handoffRequestedAt = undefined;
+      record.humanFirstResponseAt = undefined;
       record.resolvedAt = undefined;
-      record.stateVersion += 1;
     }
+    if (direction === "inbound") record.stateVersion += 1;
     if (input.authorType === "human") {
       record.inboxStatus = "human_active";
       record.botMode = "paused";
@@ -1808,11 +1824,23 @@ export async function appendConversationMessage(
           when ${human} then 'paused'
           when ${inbound} and inbox_status='resolved' then 'active'
           else bot_mode end,
-        assigned_user_id=case when ${human} then coalesce(assigned_user_id,${input.authorUserId ?? null}) else assigned_user_id end,
-        assigned_at=case when ${human} then coalesce(assigned_at,now()) else assigned_at end,
-        human_first_response_at=case when ${human} then coalesce(human_first_response_at,now()) else human_first_response_at end,
+        assigned_user_id=case
+          when ${human} then coalesce(assigned_user_id,${input.authorUserId ?? null})
+          when ${inbound} and inbox_status='resolved' then null
+          else assigned_user_id end,
+        assigned_at=case
+          when ${human} then coalesce(assigned_at,now())
+          when ${inbound} and inbox_status='resolved' then null
+          else assigned_at end,
+        handoff_reason=case when ${inbound} and inbox_status='resolved' then null else handoff_reason end,
+        handoff_requested_at=case when ${inbound} and inbox_status='resolved' then null else handoff_requested_at end,
+        human_first_response_at=case
+          when ${human} then coalesce(human_first_response_at,now())
+          when ${inbound} and inbox_status='resolved' then null
+          else human_first_response_at end,
+        priority=case when ${inbound} and inbox_status='resolved' then 'normal' else priority end,
         resolved_at=case when ${inbound} and inbox_status='resolved' then null else resolved_at end,
-        state_version=state_version + case when ${human} or (${inbound} and inbox_status='resolved') then 1 else 0 end
+        state_version=state_version + case when ${human} or ${inbound} then 1 else 0 end
       where id=${input.conversationId} and workspace_id=${input.workspaceId}
       returning id,inbox_status,bot_mode,assigned_user_id
     `;
@@ -1971,7 +1999,7 @@ export async function getInboxConversation(
   `;
   if (!rows.length) return undefined;
   const [messages, notes] = await Promise.all([
-    listConversationMessages(id, workspaceId, { limit: 500 }),
+    listConversationMessages(id, workspaceId, { limit: 500, latest: true }),
     sql`select * from conversation_notes where workspace_id=${workspaceId}
       and conversation_id=${id} order by created_at asc`,
   ]);

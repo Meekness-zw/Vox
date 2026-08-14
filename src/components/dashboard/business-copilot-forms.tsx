@@ -45,7 +45,7 @@ export function BookkeepingEntryForm({
       <Field label={`Amount (${currency})`} htmlFor="bookkeeping-amount"><Input id="bookkeeping-amount" name="amount" type="number" min={amountStep} max="100000000" step={amountStep} required /></Field>
     </div>
     <Field label="Reference (optional)" htmlFor="bookkeeping-reference"><Input id="bookkeeping-reference" name="reference" maxLength={200} placeholder="Receipt, invoice or bank reference" /></Field>
-    <p className="text-xs text-muted-foreground">Vox posts two equal journal lines for every entry. This cashbook is not a replacement for professional tax advice or bank reconciliation.</p>
+    <p className="text-xs text-muted-foreground">Auvryx posts two equal journal lines for every entry. This cashbook is not a replacement for professional tax advice or bank reconciliation.</p>
     <Result state={state} />
     <Button disabled={pending}>{pending ? <Loader2 className="animate-spin" /> : <Plus />}{pending ? "Posting…" : "Post balanced entry"}</Button>
   </form>;

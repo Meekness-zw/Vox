@@ -76,7 +76,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const token = url.searchParams.get("token") ?? "";
   const proof = url.searchParams.get("embedProof") ?? "";
-  const threadProof = url.searchParams.get("threadToken") ?? "";
+  const threadProof = req.headers.get("x-vox-thread-token") ?? "";
   const suppliedId = safeConversationId(url.searchParams.get("conversationId"));
   const afterSequence = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
   const config = await getWidgetByToken(token);
@@ -200,6 +200,7 @@ export async function POST(req: Request) {
 
   const rows = await listConversationMessages(conversationId, workspaceId, {
     limit: MAX_THREAD_TURNS,
+    latest: true,
     customerVisibleOnly: true,
   });
   const history = asModelHistory(rows);
