@@ -11,7 +11,7 @@ import {
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Everything in Vox: AI voice agents, chat agents, knowledge base training, SMS messaging, integrations, and analytics.",
+    "Everything in Auvryx: AI voice agents, chat agents, knowledge base training, SMS messaging, integrations, and analytics.",
 };
 
 const sections = [

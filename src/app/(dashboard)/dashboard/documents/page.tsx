@@ -33,7 +33,7 @@ export default async function DocumentsPage() {
     <Topbar title="Business documents" />
     <div className="space-y-6 p-4 sm:p-6">
       <div className="grid gap-6 xl:grid-cols-2">
-        <Card><CardHeader><CardTitle>Create a document</CardTitle><p className="text-sm text-muted-foreground">Create receipts, quotations, invoices, delivery orders and more. Vox agents can create the same records during conversations.</p></CardHeader><CardContent><NewBusinessDocumentForm /></CardContent></Card>
+        <Card><CardHeader><CardTitle>Create a document</CardTitle><p className="text-sm text-muted-foreground">Create receipts, quotations, invoices, delivery orders and more. Auvryx agents can create the same records during conversations.</p></CardHeader><CardContent><NewBusinessDocumentForm /></CardContent></Card>
         <Card><CardHeader><CardTitle>Company document design</CardTitle><p className="text-sm text-muted-foreground">This branding is automatically applied to every PDF created by your team or bots.</p></CardHeader><CardContent><DocumentDesignForm template={template} /></CardContent></Card>
       </div>
       <Card>

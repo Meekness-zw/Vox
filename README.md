@@ -229,6 +229,37 @@ search; ticking the box adds live market evidence with citations, and costs
 more. Set `VOX_STRATEGIST_MODEL` on Railway to override the model, and run
 `npm run test:strategist` to check the access guards.
 
+## Growth Studio and social publishing
+
+`/dashboard/strategy` is the private execution workspace for owners and admins.
+It keeps strategist conversations, connects Facebook Pages and linked Instagram
+professional accounts, stores campaign drafts, requires explicit approval, and
+tracks delivery separately for every account. Social access tokens are encrypted
+with `TOKEN_ENCRYPTION_KEY` and never returned to the browser.
+
+Configure these variables on Vercel:
+
+```env
+META_APP_ID=...
+META_APP_SECRET=...
+META_GRAPH_VERSION=v23.0
+CRON_SECRET=use-a-long-random-value
+```
+
+In the Meta developer app, add this exact OAuth redirect URL:
+`https://YOUR-VOX-DOMAIN/api/integrations/meta/callback`. Request Page and
+Instagram content-publishing permissions and complete Meta App Review before
+connecting client accounts outside the app's test roles.
+
+Call `GET /api/automation/social/run` every five minutes from a trusted scheduler
+with `Authorization: Bearer <CRON_SECRET>`. Vercel Cron on a plan that supports
+that frequency or Railway Cron can do this. Publishing remains disabled per
+workspace until an owner enables it, and only individually approved scheduled
+posts execute. Facebook supports text or image posts; Instagram requires a
+public HTTPS image URL. LinkedIn, X, and TikTok are represented by the same data
+model but require their own provider approval and adapters before they are shown
+as connectable accounts.
+
 ## Private Business Copilot
 
 Owners, Admins, and Bookkeepers can open `/dashboard/business` to record

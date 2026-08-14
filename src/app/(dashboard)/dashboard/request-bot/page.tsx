@@ -16,8 +16,8 @@ export default async function RequestBotPage({ searchParams }: { searchParams: P
     <Topbar title="Request a bot" />
     <div className="grid gap-6 p-4 sm:p-6 xl:grid-cols-[minmax(0,1fr)_360px]">
       <Card>
-        <CardHeader><CardTitle>Tell Vox about your business</CardTitle><p className="text-sm text-muted-foreground">We review your information, generate the Python-powered bot, test it, and only publish it after quality checks.</p></CardHeader>
-        <CardContent>{submitted && <div className="mb-5 flex gap-2 rounded-md bg-green-50 p-3 text-sm text-green-700"><CheckCircle2 className="size-5" />Request received. It is now in the Vox review queue.</div>}<BotRequestForm /></CardContent>
+        <CardHeader><CardTitle>Tell Auvryx about your business</CardTitle><p className="text-sm text-muted-foreground">We review your information, generate the Python-powered bot, test it, and only publish it after quality checks.</p></CardHeader>
+        <CardContent>{submitted && <div className="mb-5 flex gap-2 rounded-md bg-green-50 p-3 text-sm text-green-700"><CheckCircle2 className="size-5" />Request received. It is now in the Auvryx review queue.</div>}<BotRequestForm /></CardContent>
       </Card>
       <Card>
         <CardHeader><CardTitle>Your requests</CardTitle></CardHeader>

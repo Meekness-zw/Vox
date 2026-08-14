@@ -13,7 +13,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   const invite = await getTeamInvitation(createHash("sha256").update(token).digest("hex"));
   if (!invite) notFound();
   return <main className="mx-auto flex min-h-screen max-w-md items-center p-5">
-    <Card className="w-full"><CardHeader><CardTitle>Join the Vox workspace</CardTitle>
+    <Card className="w-full"><CardHeader><CardTitle>Join the Auvryx workspace</CardTitle>
       <p className="text-sm text-muted-foreground">Invited as {String(invite.role)} · {String(invite.email)}</p>
     </CardHeader><CardContent>
       <form action={acceptInvitation.bind(null, token)} className="space-y-4">

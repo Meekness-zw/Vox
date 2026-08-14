@@ -52,7 +52,7 @@ export default async function KnowledgePage() {
             <CardHeader>
               <CardTitle>Train your agents</CardTitle>
               <p className="text-sm text-muted-foreground">
-                Add a website URL or paste content. Vox chunks, embeds, and
+                Add a website URL or paste content. Auvryx chunks, embeds, and
                 indexes it so your agents answer from it instantly.
               </p>
             </CardHeader>

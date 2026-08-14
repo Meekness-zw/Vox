@@ -46,7 +46,7 @@ export default async function BillingPage({ searchParams }: {
         {params.required === "1" && (
           <div className="rounded-lg border border-primary/25 bg-accent p-4 text-sm">
             <strong>Payment is required for a customized bot.</strong>{" "}
-            Choose a plan below. You can continue using the public Vox demo for free.
+            Choose a plan below. You can continue using the public Auvryx demo for free.
           </div>
         )}
         {params.status === "success" && (
@@ -67,7 +67,7 @@ export default async function BillingPage({ searchParams }: {
               <p className="text-sm text-muted-foreground">
                 {current
                   ? `${current.priceLabel}/month${subscription.dueAt ? ` · renews ${new Date(subscription.dueAt).toLocaleDateString()}` : ""}`
-                  : "Test Vox for free. Subscribe when you want your own tailored bot."}
+                  : "Test Auvryx for free. Subscribe when you want your own tailored bot."}
               </p>
             </div>
           </CardHeader>

@@ -22,7 +22,7 @@ const suggestions = [
 
 export function ChatPanel({
   agentId = "ag_web_chat",
-  agentName = "Vox Concierge",
+  agentName = "Auvryx Concierge",
   className,
 }: {
   agentId?: string;

@@ -57,7 +57,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <p className="text-center text-sm text-muted-foreground">
         {mode === "login" ? (
           <>
-            New to Vox?{" "}
+            New to Auvryx?{" "}
             <Link href="/signup" className="font-medium text-primary hover:underline">
               Create an account
             </Link>

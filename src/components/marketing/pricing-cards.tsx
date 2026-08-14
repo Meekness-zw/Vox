@@ -37,7 +37,7 @@ export function PricingCards() {
           <Link
             href={
               plan.id === "enterprise"
-                ? "mailto:meeknesskaboti@gmail.com?subject=Vox%20Enterprise"
+                ? "mailto:meeknesskaboti@gmail.com?subject=Auvryx%20Enterprise"
                 : "/signup"
             }
             className={cn(

@@ -37,7 +37,7 @@ const coreFeatures = [
   {
     icon: CalendarCheck,
     title: "Appointment Booking",
-    desc: "Agents check each business's real schedule and book into Vox and Google Calendar during the conversation.",
+    desc: "Agents check each business's real schedule and book into Auvryx and Google Calendar during the conversation.",
   },
   {
     icon: BookOpen,
@@ -55,7 +55,7 @@ const steps = [
   {
     n: "01",
     title: "Train your agent",
-    desc: "Paste company information or add a website URL. Vox indexes it into a private knowledge base.",
+    desc: "Paste company information or add a website URL. Auvryx indexes it into a private knowledge base.",
   },
   {
     n: "02",
@@ -85,7 +85,7 @@ export default function LandingPage() {
               An AI receptionist that answers, books and follows up
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-balance text-lg leading-8 text-muted-foreground">
-              Vox answers phone calls, WhatsApp and website messages 24/7 using
+              Auvryx answers phone calls, WhatsApp and website messages 24/7 using
               your company&apos;s information. It books real appointments and
               connects callers to your team when human help is needed.
             </p>
@@ -94,7 +94,7 @@ export default function LandingPage() {
                 Build my AI receptionist <ArrowRight className="size-4" />
               </Link>
               <Link href="/demo" className={cn(buttonVariants({ size: "lg", variant: "outline" }), "min-w-48")}>
-                Hear Vox live
+                Hear Auvryx live
               </Link>
             </div>
             <p className="mt-4 text-base text-muted-foreground">

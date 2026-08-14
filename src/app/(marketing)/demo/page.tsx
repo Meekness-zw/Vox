@@ -5,7 +5,7 @@ import { DemoExperience } from "@/components/chat/demo-experience";
 export const metadata: Metadata = {
   title: "Live demo",
   description:
-    "Talk to a live Vox AI voice agent in your browser, or chat with it — trained on a sample dental practice knowledge base.",
+    "Talk to a live Auvryx AI voice agent in your browser, or chat with it — trained on a sample dental practice knowledge base.",
 };
 
 const points = [
@@ -25,7 +25,7 @@ export default function DemoPage() {
           </h1>
           <p className="mt-4 text-lg text-muted-foreground">
             Hit <strong>Start voice call</strong> and just talk — the same engine
-            that powers Vox phone, website chat, WhatsApp, and SMS. Ask it
+            that powers Auvryx phone, website chat, WhatsApp, and SMS. Ask it
             anything a customer might.
           </p>
           <ul className="mt-6 space-y-3">

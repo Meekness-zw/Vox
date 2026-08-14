@@ -39,7 +39,7 @@ export default async function AgentsPage() {
         </div>
         {subscription.status !== "active" && (
           <div className="flex flex-col gap-3 rounded-lg border border-primary/20 bg-accent/60 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="text-sm font-medium">Test Vox free before you subscribe</p><p className="text-xs text-muted-foreground">The live demo is free. A bot trained on your own company information requires a paid plan.</p></div>
+            <div><p className="text-sm font-medium">Test Auvryx free before you subscribe</p><p className="text-xs text-muted-foreground">The live demo is free. A bot trained on your own company information requires a paid plan.</p></div>
             <Link href="/demo"><Button variant="secondary" size="sm">Open live demo</Button></Link>
           </div>
         )}
@@ -84,7 +84,7 @@ export default async function AgentsPage() {
               </div>
               <h3 className="mt-3 font-semibold">Request a customized bot</h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                Submit your company brief for Vox to build
+                Submit your company brief for Auvryx to build
               </p>
             </Card>
           </Link>

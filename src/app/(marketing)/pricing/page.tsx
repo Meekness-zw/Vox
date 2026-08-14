@@ -14,7 +14,7 @@ const faqs = [
   },
   {
     q: "Can I use my own phone number?",
-    a: "Yes. Port the number to Twilio or forward it to the Twilio number assigned to the bot. Vox can also provision a new Twilio number.",
+    a: "Yes. Port the number to Twilio or forward it to the Twilio number assigned to the bot. Auvryx can also provision a new Twilio number.",
   },
   {
     q: "Do all plans include SMS and appointment booking?",

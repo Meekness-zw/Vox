@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 const links = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#pricing", label: "Plans & pricing" },
-  { href: "/demo", label: "Hear Vox live" },
+  { href: "/demo", label: "Hear Auvryx live" },
 ];
 
 export function SiteNav() {

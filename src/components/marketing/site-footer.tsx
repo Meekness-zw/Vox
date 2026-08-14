@@ -26,7 +26,7 @@ const columns = [
       { href: "/signup", label: "Create an account" },
       { href: "/demo", label: "Try the live demo" },
       { href: "/login", label: "Client sign in" },
-      { href: "mailto:meeknesskaboti@gmail.com", label: "Contact Vox" },
+      { href: "mailto:meeknesskaboti@gmail.com", label: "Contact Auvryx" },
     ],
   },
 ];
@@ -61,7 +61,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-border">
         <div className="mx-auto max-w-6xl px-4 py-6 text-sm text-muted-foreground sm:px-6">
-          © {new Date().getFullYear()} Vox AI. AI receptionists for calls and messages.
+          © {new Date().getFullYear()} Auvryx AI. AI receptionists for calls and messages.
         </div>
       </div>
     </footer>
