@@ -30,7 +30,10 @@ export async function POST(req: Request) {
   if (elevenKey) {
     // ELEVENLABS_VOICE_ID is an explicit operator override; otherwise resolve
     // the agent's named voice (e.g. "Micheal — calm, professional") to its real ID.
-    const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || resolveElevenLabsVoiceId(voice);
+    // A voice the user picked themselves wins over the operator default.
+    const voiceId = voice?.startsWith("elevenlabs:")
+      ? resolveElevenLabsVoiceId(voice)
+      : process.env.ELEVENLABS_VOICE_ID?.trim() || resolveElevenLabsVoiceId(voice);
     const model = process.env.ELEVENLABS_MODEL?.trim() || "eleven_flash_v2_5";
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128&optimize_streaming_latency=3`,

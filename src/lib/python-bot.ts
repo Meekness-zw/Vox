@@ -405,9 +405,14 @@ export type VoiceSession = { token: string; voiceId: string; model: string };
  * A single-use ElevenLabs token for the orb's live voice. The website mints
  * it itself if it has the key; otherwise the bot service does.
  */
-export async function requestVoiceToken(): Promise<VoiceSession | null> {
+/** The drop's default voices: Jessica for clients, Charlie for the Auvryx admin. */
+export const DEFAULT_ASSISTANT_VOICE = { client: "cgSgspJ2msm6clMCkdW9", admin: "IKne3meq5aSn9XLyUdCD" };
+
+export async function requestVoiceToken(mode: "client" | "admin" = "client"): Promise<VoiceSession | null> {
   const key = process.env.ELEVENLABS_API_KEY?.trim();
-  const voiceId = process.env.ELEVENLABS_ASSISTANT_VOICE_ID?.trim();
+  const voiceId = (mode === "admin"
+    ? process.env.ELEVENLABS_ADMIN_VOICE_ID?.trim()
+    : process.env.ELEVENLABS_ASSISTANT_VOICE_ID?.trim()) || DEFAULT_ASSISTANT_VOICE[mode];
   if (key) {
     const response = await fetch("https://api.elevenlabs.io/v1/single-use-token/tts_websocket", {
       method: "POST",
@@ -417,13 +422,12 @@ export async function requestVoiceToken(): Promise<VoiceSession | null> {
     });
     if (!response.ok) return null;
     const { token } = (await response.json()) as { token?: string };
-    const { resolveElevenLabsVoiceId } = await import("@/lib/voice/elevenlabs-voices");
     return token
-      ? { token, voiceId: voiceId || resolveElevenLabsVoiceId(), model: process.env.ELEVENLABS_ASSISTANT_MODEL?.trim() || "eleven_flash_v2_5" }
+      ? { token, voiceId, model: process.env.ELEVENLABS_ASSISTANT_MODEL?.trim() || "eleven_flash_v2_5" }
       : null;
   }
   try {
-    const response = await fetch(`${baseUrl()}/v1/voice/token`, {
+    const response = await fetch(`${baseUrl()}/v1/voice/token?mode=${mode}`, {
       method: "POST",
       headers: headers(),
       signal: AbortSignal.timeout(8_000),
@@ -432,6 +436,31 @@ export async function requestVoiceToken(): Promise<VoiceSession | null> {
     if (!response.ok) return null;
     const session = (await response.json()) as Partial<VoiceSession>;
     return session.token && session.voiceId && session.model ? (session as VoiceSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type VoiceOption = {
+  id: string;
+  name: string;
+  gender: string;
+  accent: string;
+  description: string;
+  previewUrl: string;
+};
+
+/** The voices in the ElevenLabs account (via the bot service, which has the key). */
+export async function requestVoiceList(): Promise<VoiceOption[] | null> {
+  try {
+    const response = await fetch(`${baseUrl()}/v1/voices`, {
+      headers: headers(),
+      signal: AbortSignal.timeout(10_000),
+      next: { revalidate: 600 },
+    });
+    if (!response.ok) return null;
+    const { voices } = (await response.json()) as { voices?: VoiceOption[] };
+    return Array.isArray(voices) ? voices : null;
   } catch {
     return null;
   }

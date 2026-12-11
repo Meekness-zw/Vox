@@ -1013,12 +1013,18 @@ async def assistant_stream(
     )
 
 
-def assistant_voice() -> tuple[str, str]:
-    voice_id = (
-        os.getenv("ELEVENLABS_ASSISTANT_VOICE_ID", "").strip()
-        or os.getenv("ELEVENLABS_MICHEAL_VOICE_ID", "").strip()
-        or "YPtbPhafrxFTDAeaPP4w"
-    )
+JESSICA_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
+CHARLIE_VOICE_ID = "IKne3meq5aSn9XLyUdCD"
+
+
+def assistant_voice(mode: str = "client") -> tuple[str, str]:
+    """The drop's default voice: Jessica for clients, Charlie for the Auvryx
+    admin. Either can be changed with a variable; a voice the person picks in
+    Customize overrides both."""
+    if mode == "admin":
+        voice_id = os.getenv("ELEVENLABS_ADMIN_VOICE_ID", "").strip() or CHARLIE_VOICE_ID
+    else:
+        voice_id = os.getenv("ELEVENLABS_ASSISTANT_VOICE_ID", "").strip() or JESSICA_VOICE_ID
     return voice_id, os.getenv("ELEVENLABS_ASSISTANT_MODEL", "eleven_flash_v2_5").strip() or "eleven_flash_v2_5"
 
 
@@ -1029,7 +1035,10 @@ class VoiceTokenResponse(BaseModel):
 
 
 @app.post("/v1/voice/token", response_model=VoiceTokenResponse)
-async def voice_token(authorization: Optional[str] = Header(default=None)) -> VoiceTokenResponse:
+async def voice_token(
+    authorization: Optional[str] = Header(default=None),
+    mode: str = "client",
+) -> VoiceTokenResponse:
     """A single-use ElevenLabs token, so the browser can stream the orb's
     voice straight from ElevenLabs while the ElevenLabs key stays here."""
     authorize(authorization)
@@ -1048,8 +1057,44 @@ async def voice_token(authorization: Optional[str] = Header(default=None)) -> Vo
         raise HTTPException(status_code=502, detail="Voice provider request failed") from error
     if not token:
         raise HTTPException(status_code=502, detail="Voice provider returned no token")
-    voice_id, model = assistant_voice()
+    voice_id, model = assistant_voice("admin" if mode == "admin" else "client")
     return VoiceTokenResponse(token=token, voiceId=voice_id, model=model)
+
+
+_voices_cache: dict[str, Any] = {"at": 0.0, "voices": []}
+
+
+@app.get("/v1/voices")
+async def list_voices(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
+    """The voices in the ElevenLabs account, for the voice picker on the
+    website. Includes any voice added from the library or created later."""
+    authorize(authorization)
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Voice is not configured")
+    if time.time() - _voices_cache["at"] < 600 and _voices_cache["voices"]:
+        return {"voices": _voices_cache["voices"]}
+    try:
+        response = await http_client.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key})
+        response.raise_for_status()
+        raw = response.json().get("voices") or []
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("Voice list request failed: %s", error)
+        raise HTTPException(status_code=502, detail="Voice provider request failed") from error
+    voices = []
+    for voice in raw[:150]:
+        labels = voice.get("labels") or {}
+        voices.append({
+            "id": str(voice.get("voice_id") or ""),
+            "name": str(voice.get("name") or "Voice")[:60],
+            "gender": str(labels.get("gender") or "").lower()[:20],
+            "accent": str(labels.get("accent") or "")[:40],
+            "description": str(labels.get("description") or labels.get("descriptive") or labels.get("use_case") or "")[:60],
+            "previewUrl": str(voice.get("preview_url") or ""),
+        })
+    voices = [v for v in voices if v["id"]]
+    _voices_cache.update(at=time.time(), voices=voices)
+    return {"voices": voices}
 
 
 class SpeechRequest(BaseModel):

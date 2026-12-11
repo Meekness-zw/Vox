@@ -458,11 +458,45 @@ class VoiceTokenTests(unittest.TestCase):
         self.assertIn("/v1/single-use-token/tts_websocket", post.call_args.args[0])
         self.assertEqual(post.call_args.kwargs["headers"], {"xi-api-key": "el-key"})
 
+    def test_default_voices_jessica_for_clients_charlie_for_admin(self) -> None:
+        client = TestClient(app)
+        provider = Mock()
+        provider.raise_for_status = Mock()
+        provider.json = Mock(return_value={"token": "sutkn_abc"})
+        env = {"ELEVENLABS_API_KEY": "el-key", "VOX_BOT_SERVICE_TOKEN": "",
+               "ELEVENLABS_ASSISTANT_VOICE_ID": "", "ELEVENLABS_ADMIN_VOICE_ID": ""}
+        with patch.dict(os.environ, env, clear=False), patch("app.main.http_client.post", new=AsyncMock(return_value=provider)):
+            clients = client.post("/v1/voice/token").json()["voiceId"]
+            admin = client.post("/v1/voice/token?mode=admin").json()["voiceId"]
+        self.assertEqual(clients, "cgSgspJ2msm6clMCkdW9")
+        self.assertEqual(admin, "IKne3meq5aSn9XLyUdCD")
+
     def test_reports_missing_voice_key(self) -> None:
         client = TestClient(app)
         with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": ""}, clear=False):
             response = client.post("/v1/voice/token")
         self.assertEqual(response.status_code, 503)
+
+
+class VoiceListTests(unittest.TestCase):
+    def test_lists_account_voices_with_labels(self) -> None:
+        import app.main as main
+        main._voices_cache.update(at=0.0, voices=[])
+        client = TestClient(app)
+        provider = Mock()
+        provider.raise_for_status = Mock()
+        provider.json = Mock(return_value={"voices": [
+            {"voice_id": "abc", "name": "George", "preview_url": "https://x/p.mp3",
+             "labels": {"gender": "Male", "accent": "British", "description": "warm"}},
+        ]})
+        env = {"ELEVENLABS_API_KEY": "el-key", "VOX_BOT_SERVICE_TOKEN": ""}
+        with patch.dict(os.environ, env, clear=False), patch("app.main.http_client.get", new=AsyncMock(return_value=provider)):
+            response = client.get("/v1/voices")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["voices"][0], {
+            "id": "abc", "name": "George", "gender": "male", "accent": "British",
+            "description": "warm", "previewUrl": "https://x/p.mp3",
+        })
 
 if __name__ == "__main__":
     unittest.main()

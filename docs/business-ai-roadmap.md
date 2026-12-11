@@ -30,9 +30,20 @@ tested before the next one starts.
 - [x] Meeting replies are short spoken sentences, not written reports
   (instruction sent with every meeting turn; check the tone once the backend is connected)
 - [ ] Create the $439 Growth price in Stripe and set `STRIPE_PRICE_GROWTH` (owner task)
-- [ ] Connect the Railway backend so the meeting has a brain (needs the Railway URL and token)
+- [x] Connect the Railway backend so the meeting has a brain
 
 - [x] Demo account signs in as the Owner, so the demo shows the Business AI
+
+## The AI drop (dashboard assistant)
+
+- [x] A water drop on every dashboard page for Growth and up, once a bot is live; the Auvryx admin gets the operations AI
+- [x] Voice first: no chat screen unless asked; live ElevenLabs voice streamed sentence by sentence
+- [x] Greets straight away; says when it needs a moment; answers within about ten seconds
+- [x] Talks like a colleague, not a service desk, and learns how each person likes to talk
+- [x] Pulls up records, opens pages and documents, and does tasks after a spoken OK
+- [x] Cut in by just talking; the drop moves with the voice
+- [x] Customize: colour, size, movement, shimmer, glow, corner, and the voice (male or female, any voice in the ElevenLabs account)
+- [ ] Customizations follow the person across devices (saved per device for now)
 
 ## Stage 2: social inboxes
 

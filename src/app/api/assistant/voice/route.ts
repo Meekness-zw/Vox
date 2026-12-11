@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   if (!(await allowRequest(req, `assistant-voice:${ctx.userId}`, 40))) {
     return Response.json({ error: "Too many requests." }, { status: 429 });
   }
-  const voice = await requestVoiceToken();
+  const voice = await requestVoiceToken(ctx.mode);
   if (!voice) return Response.json({ error: "voice_unavailable" }, { status: 503 });
   return Response.json(voice, { headers: { "cache-control": "no-store" } });
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useSyncExternalStore, type CSSProperties } from "react";
-import { RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Check, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
+import type { VoiceOption } from "@/lib/python-bot";
 import { cn } from "@/lib/utils";
 
 /** How a user likes their AI drop to look. Saved on this device. */
@@ -13,6 +14,10 @@ export type DropStyle = {
   glow: number; // 0–100
   motion: "calm" | "normal" | "lively";
   side: "right" | "left";
+  /** ElevenLabs voice; empty means the default voice. */
+  voiceId: string;
+  voiceName: string;
+  voiceGender: "female" | "male";
 };
 
 export const DEFAULT_DROP: DropStyle = {
@@ -23,6 +28,9 @@ export const DEFAULT_DROP: DropStyle = {
   glow: 0,
   motion: "normal",
   side: "right",
+  voiceId: "",
+  voiceName: "",
+  voiceGender: "male",
 };
 
 export const DROP_PRESETS: { name: string; tint: string; accent: string }[] = [
@@ -39,6 +47,7 @@ export const DROP_PRESETS: { name: string; tint: string; accent: string }[] = [
 const KEY = "auvryx.drop.v1";
 const CHANGED = "auvryx-drop-changed";
 const HEX = /^#[0-9a-f]{6}$/i;
+const VOICE_ID = /^[A-Za-z0-9_-]{10,40}$/;
 
 function subscribe(onChange: () => void) {
   window.addEventListener(CHANGED, onChange);
@@ -65,6 +74,9 @@ function parse(raw: string | null): DropStyle {
       glow: percent(saved.glow, DEFAULT_DROP.glow),
       motion: pick(saved.motion, ["calm", "normal", "lively"] as const, DEFAULT_DROP.motion),
       side: pick(saved.side, ["right", "left"] as const, DEFAULT_DROP.side),
+      voiceId: typeof saved.voiceId === "string" && VOICE_ID.test(saved.voiceId) ? saved.voiceId : "",
+      voiceName: typeof saved.voiceName === "string" ? saved.voiceName.slice(0, 60) : "",
+      voiceGender: pick(saved.voiceGender, ["female", "male"] as const, DEFAULT_DROP.voiceGender),
     };
   } catch {
     return DEFAULT_DROP;
@@ -117,7 +129,7 @@ export function DropCustomizer({
   className?: string;
 }) {
   return (
-    <div role="dialog" aria-label="Customize your drop" className={cn("glass-dark w-72 rounded-2xl p-4 text-white shadow-2xl", className)}>
+    <div role="dialog" aria-label="Customize your drop" className={cn("glass-dark max-h-[min(38rem,calc(100vh-9rem))] w-72 overflow-y-auto rounded-2xl p-4 text-white shadow-2xl", className)}>
       <div className="mb-3 flex items-center justify-between">
         <p className="text-sm font-semibold">Customize your drop</p>
         <div className="flex items-center">
@@ -129,6 +141,8 @@ export function DropCustomizer({
           </button>
         </div>
       </div>
+
+      <VoicePicker style={style} onChange={onChange} />
 
       <Label>Colour</Label>
       <div className="grid grid-cols-4 gap-2">
@@ -177,6 +191,93 @@ export function DropCustomizer({
       <Label>Corner</Label>
       <Choice value={style.side} options={[["left", "Bottom left"], ["right", "Bottom right"]]} onPick={(side) => onChange({ side })} />
     </div>
+  );
+}
+
+/** Male or female, then any voice of that kind from the ElevenLabs account. */
+function VoicePicker({ style, onChange }: { style: DropStyle; onChange: (patch: Partial<DropStyle>) => void }) {
+  const [voices, setVoices] = useState<VoiceOption[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState("");
+  const player = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetch("/api/assistant/voices")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable"))))
+      .then((data: { voices?: VoiceOption[] }) => { if (live) setVoices(data.voices ?? []); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; player.current?.pause(); };
+  }, []);
+
+  const ofGender = (voices ?? []).filter((v) => !v.gender || v.gender === style.voiceGender);
+
+  function chooseGender(gender: DropStyle["voiceGender"]) {
+    if (gender === style.voiceGender) return;
+    const first = (voices ?? []).find((v) => v.gender === gender);
+    onChange({ voiceGender: gender, voiceId: first?.id ?? "", voiceName: first?.name ?? "" });
+  }
+
+  async function preview(voice: VoiceOption) {
+    player.current?.pause();
+    if (playing === voice.id) { setPlaying(""); return; }
+    setPlaying(voice.id);
+    let url = voice.previewUrl;
+    if (!url) {
+      const response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: `Hi, I'm ${voice.name}. This is how I'd sound talking you through your day.`, voice: `elevenlabs:${voice.id}` }),
+      }).catch(() => null);
+      if (!response?.ok) { setPlaying(""); return; }
+      url = URL.createObjectURL(await response.blob());
+    }
+    const audio = new Audio(url);
+    player.current = audio;
+    audio.onended = () => setPlaying("");
+    audio.onerror = () => setPlaying("");
+    void audio.play().catch(() => setPlaying(""));
+  }
+
+  return (
+    <>
+      <Label>Voice</Label>
+      <Choice value={style.voiceGender} options={[["female", "Female"], ["male", "Male"]]} onPick={chooseGender} />
+      <div className="mt-2 max-h-44 space-y-1 overflow-y-auto pr-1">
+        {!voices && !failed && (
+          <p className="flex items-center gap-2 py-2 text-xs text-white/50"><Loader2 className="size-3 animate-spin" /> Loading voices</p>
+        )}
+        {failed && <p className="py-2 text-xs text-white/50">Voices aren&apos;t available right now.</p>}
+        {voices && !ofGender.length && <p className="py-2 text-xs text-white/50">No {style.voiceGender} voices in the account yet.</p>}
+        {ofGender.map((voice) => {
+          const chosen = voice.id === style.voiceId;
+          return (
+            <div key={voice.id} className={cn("flex items-center gap-2 rounded-xl px-2 py-1.5", chosen ? "bg-white/15" : "hover:bg-white/[0.07]")}>
+              <button
+                type="button"
+                onClick={() => preview(voice)}
+                aria-label={playing === voice.id ? `Stop ${voice.name}` : `Hear ${voice.name}`}
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+              >
+                {playing === voice.id ? <Square className="size-3" /> : <Play className="size-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ voiceId: voice.id, voiceName: voice.name, voiceGender: voice.gender === "female" ? "female" : voice.gender === "male" ? "male" : style.voiceGender })}
+                aria-pressed={chosen}
+                className="min-w-0 flex-1 text-left"
+              >
+                <span className="block truncate text-sm text-white/90">{voice.name}</span>
+                <span className="block truncate text-[11px] text-white/50">
+                  {[voice.accent, voice.description].filter(Boolean).join(" · ") || "ElevenLabs voice"}
+                </span>
+              </button>
+              {chosen && <Check className="size-4 shrink-0 text-white" />}
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

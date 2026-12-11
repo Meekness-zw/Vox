@@ -78,6 +78,24 @@ function greeting(firstName: string) {
 }
 const BACK = ["I'm here. Go ahead.", "I'm back. What's next?", "Yes, I'm listening."];
 
+const wordsOf = (text: string) =>
+  text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+const CUT_IN = /\b(stop|wait|hold on|hang on|hold up|excuse me|sorry|actually|no no)\b/i;
+
+/**
+ * Is this the person talking, or the microphone hearing the AI's own voice?
+ * Echo is mostly the AI's own words; the person says something new.
+ */
+function isUserSpeech(heard: string, aiSaying: string) {
+  const said = wordsOf(heard);
+  if (!said.length) return false;
+  const known = new Set(wordsOf(aiSaying));
+  const cue = heard.match(CUT_IN)?.[0];
+  if (cue && !wordsOf(cue).every((w) => known.has(w))) return true;
+  const novel = said.filter((w) => !known.has(w));
+  return novel.length >= 2 && novel.length / said.length > 0.5;
+}
+
 /** How long a pause means they have finished talking. */
 const END_OF_TURN_MS = 800;
 
@@ -116,6 +134,11 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   /** The drop's look, chosen by the user. */
   const [dropStyle, setDropStyle] = useDropStyle();
   const [customizing, setCustomizing] = useState(false);
+  /** The voice they picked in Customize (empty: the default voice). */
+  const chosenVoice = useRef("");
+  /** Their default voice (Jessica for clients, Charlie for the admin), from the voice token. */
+  const defaultVoice = useRef("");
+  useEffect(() => { chosenVoice.current = dropStyle.voiceId; }, [dropStyle.voiceId]);
   /** A document the AI has put on screen. */
   const [viewer, setViewer] = useState<{ href: string; title: string } | null>(null);
   const [status, setStatus] = useState<Status>("idle");
@@ -139,7 +162,12 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const voiceRef = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
   const askRef = useRef<(text: string) => void>(() => {});
-  const listenRef = useRef<() => void>(() => {});
+  const listenRef = useRef<(mode?: "turn" | "barge") => void>(() => {});
+  /** What the AI is saying right now, to tell its echo from the person. */
+  const aiSaying = useRef("");
+  /** Set while a cut-in listener runs during the AI's turn; calling it hands the mic to the person. */
+  const bargeClaim = useRef<(() => void) | null>(null);
+  const cutInRef = useRef<() => void>(() => {});
   /** Web Audio: the voice plays through here, and the drop moves with it. */
   const audioCtx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
@@ -182,6 +210,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const stopVoices = useCallback(() => {
     try { recognition.current?.abort(); } catch {}
     recognition.current = null;
+    bargeClaim.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
     abort.current?.abort();
     abort.current = null;
@@ -193,19 +222,39 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     setInterim("");
   }, []);
 
-  const listen = useCallback(() => {
-    const gen = generation.current;
-    if (ending.current) { ending.current = false; closeRef.current(); return; }
-    if (!voiceRef.current || mutedRef.current) { setStatus("idle"); return; }
+  /**
+   * Listen for the person. "turn": it's their turn to talk. "barge": the AI
+   * is talking, and if the person starts speaking the AI stops and listens.
+   */
+  const listen = useCallback((mode: "turn" | "barge" = "turn") => {
+    if (mode === "turn") {
+      if (ending.current) { ending.current = false; closeRef.current(); return; }
+      // Already listening while the AI spoke: that listener becomes their turn.
+      if (bargeClaim.current) { bargeClaim.current(); return; }
+    }
+    if (!voiceRef.current || mutedRef.current) { if (mode === "turn") setStatus("idle"); return; }
     const Ctor = recognitionCtor();
-    if (!Ctor) { setStatus("idle"); return; }
+    if (!Ctor) { if (mode === "turn") setStatus("idle"); return; }
+    if (recognition.current) return;
     const rec = new Ctor();
     rec.lang = "en-US";
-    rec.continuous = false;
+    rec.continuous = true;
     rec.interimResults = true;
+    let claimed = mode === "turn";
     let heard = "";
+    let echo = 0; // what was heard before they cut in is the AI's own voice
     let latest = "";
     let pause: ReturnType<typeof setTimeout> | undefined;
+    // cutIn: their words are already in what was heard, so keep them.
+    // Otherwise the AI just finished: everything heard so far was its echo.
+    const claim = (cutIn = false) => {
+      claimed = true;
+      if (!cutIn) echo = heard.length;
+      if (bargeClaim.current === claim) bargeClaim.current = null;
+      setStatus("listening");
+    };
+    if (!claimed) bargeClaim.current = claim;
+
     rec.onresult = (event) => {
       let partial = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -213,8 +262,17 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         if (result.isFinal) heard += result[0].transcript;
         else partial += result[0].transcript;
       }
-      latest = (heard + partial).trim();
-      setInterim(heard + partial);
+      if (!claimed) {
+        if (!isUserSpeech(heard.slice(echo) + partial, aiSaying.current)) {
+          echo = heard.length; // it was the AI's own voice; forget it
+          return;
+        }
+        // They started talking over the AI: stop it and hear them out.
+        cutInRef.current();
+        claim(true);
+      }
+      latest = (heard.slice(echo) + partial).trim();
+      setInterim(latest);
       // Answer as soon as they pause, not when the browser decides they've stopped.
       clearTimeout(pause);
       if (latest) pause = setTimeout(() => { try { rec.stop(); } catch {} }, END_OF_TURN_MS);
@@ -223,24 +281,47 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         mutedRef.current = true;
         setMuted(true);
-        setError("Microphone access is blocked. Allow it in your browser, or type below.");
+        setError("Microphone access is blocked. Allow it in your browser.");
       }
     };
     rec.onend = () => {
-      if (gen !== generation.current || recognition.current !== rec) return;
+      if (recognition.current !== rec) return;
       recognition.current = null;
+      if (bargeClaim.current === claim) bargeClaim.current = null;
       clearTimeout(pause);
       setInterim("");
-      const said = heard.trim() || latest;
+      if (!claimed) {
+        // Only ever heard the AI. Keep listening for as long as it talks.
+        setTimeout(() => {
+          const now = statusRef.current;
+          if (recognition.current || mutedRef.current || !voiceRef.current) return;
+          if (now === "speaking" || now === "thinking") listenRef.current("barge");
+        }, 250);
+        return;
+      }
+      const said = (heard.slice(echo).trim() || latest).trim();
       if (said) askRef.current(said);
       else if (!mutedRef.current && voiceRef.current) listenRef.current();
       else setStatus("idle");
     };
     recognition.current = rec;
-    setStatus("listening");
+    if (mode === "turn") setStatus("listening");
     try { rec.start(); } catch { /* already started */ }
   }, []);
   useEffect(() => { listenRef.current = listen; }, [listen]);
+
+  /** The person talked over the AI: stop it, but keep the microphone open. */
+  cutInRef.current = () => {
+    generation.current += 1;
+    abort.current?.abort();
+    abort.current = null;
+    live.current?.stop();
+    live.current = null;
+    speech.current = { gen: -1, queue: [], running: false, finished: false };
+    audio.current?.pause();
+    window.speechSynthesis?.cancel();
+    setActivity("");
+  };
 
   /* ---- Speech: sentence by sentence, the next clip fetched while one plays -- */
 
@@ -261,7 +342,12 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       const response = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({
+          text,
+          voice: chosenVoice.current || defaultVoice.current
+            ? `elevenlabs:${chosenVoice.current || defaultVoice.current}`
+            : undefined,
+        }),
       });
       // No neural voice configured: stop asking for one this session.
       if (response.status === 501) neural.current = false;
@@ -329,7 +415,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       voiceSession.current = null;
       return null;
     }
-    return session;
+    if (session) defaultVoice.current = session.voiceId;
+    return session && chosenVoice.current ? { ...session, voiceId: chosenVoice.current } : session;
   }, []);
 
   /** Say something complete (a greeting, a short reply) in the live voice. */
@@ -337,6 +424,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     const gen = generation.current;
     if (!voiceRef.current) { setStatus("idle"); return; }
     const clips = () => { enqueueSpeech(gen, text); finishSpeech(gen); };
+    aiSaying.current = text;
+    listen("barge");
     void takeVoiceSession().then((session) => {
       if (gen !== generation.current) return;
       const ctx = audioCtx.current;
@@ -405,6 +494,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     const controller = new AbortController();
     abort.current = controller;
     const id = (turnId.current += 1);
+    aiSaying.current = "";
+    listen("barge");
     turnsRef.current = [...turnsRef.current, { id, role: "ai", text: "" }];
     setTurns(turnsRef.current);
     let text = "";
@@ -497,6 +588,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         try { event = JSON.parse(line); } catch { return; }
         if (event.type === "text" && event.delta) {
           text += event.delta;
+          aiSaying.current = text;
           setActivity("");
           updateTurn(id, { text });
           voiceWrite(event.delta);
@@ -806,7 +898,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                   ? error
                   : status === "thinking"
                     ? <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
-                    : status === "speaking" ? "Tap to cut in"
+                    : status === "speaking" ? "Speaking · just talk to cut in"
                     : status === "idle" && handsFree && muted ? "Muted"
                     : LABEL[status]}
               </p>
@@ -917,7 +1009,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                 : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk" : LABEL[status]}
             </p>
             {status === "speaking" && (
-              <p className="relative mt-1 text-[11px] text-white/40">Tap the drop to cut in</p>
+              <p className="relative mt-1 text-[11px] text-white/40">Just start talking to cut in</p>
             )}
           </div>
 
