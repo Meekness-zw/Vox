@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [{
+      // Other websites may only frame the customer chat widget and the AI drop.
+      source: "/((?!widget|embed/drop).*)",
+      headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }],
+    }, {
       source: "/:path*",
       headers: [
         { key: "X-Content-Type-Options", value: "nosniff" },

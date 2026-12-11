@@ -9,9 +9,9 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ google?: string }>;
+  searchParams: Promise<{ google?: string; from?: string }>;
 }) {
-  const { google } = await searchParams;
+  const { google, from } = await searchParams;
   return (
     <div>
       <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-cobalt">Welcome back</p>
@@ -21,7 +21,7 @@ export default async function LoginPage({
       </p>
       <div className="mt-5"><GoogleAuthNotice code={google} /></div>
       <div className="mt-6">
-        <AuthForm mode="login" />
+        <AuthForm mode="login" from={from} />
       </div>
       {!isDbEnabled && (
         <p className="mt-4 rounded-2xl border border-ink/10 bg-white/60 p-4 text-xs text-ink/60">

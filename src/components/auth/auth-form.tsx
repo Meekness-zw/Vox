@@ -7,7 +7,7 @@ import { login, signup, type AuthState } from "@/lib/auth/actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 
-export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export function AuthForm({ mode, from }: { mode: "login" | "signup"; from?: string }) {
   const action = mode === "login" ? login : signup;
   const [state, formAction, pending] = useActionState<AuthState, FormData>(
     action,
@@ -16,6 +16,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   return (
     <form action={formAction} className="space-y-5">
+      {from && <input type="hidden" name="from" value={from} />}
       {mode === "signup" && (
         <>
           <div className="space-y-2">

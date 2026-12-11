@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
+import { apiFetch } from "@/lib/assistant/client-auth";
 import type { UiAction } from "@/lib/assistant/ui-tools";
-import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle } from "./drop-style";
+import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, type DropStyle } from "./drop-style";
+
+const floatSizeFor = (style: DropStyle) => dropSizes(style)[0] + 8;
 import { cn } from "@/lib/utils";
 
 type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[] };
@@ -52,9 +55,9 @@ function naturalBrowserVoice() {
     ?? english[0];
 }
 
-async function fetchVoiceSession(): Promise<VoiceSession | "unavailable" | null> {
+async function fetchVoiceSession(url = "/api/assistant/voice"): Promise<VoiceSession | "unavailable" | null> {
   try {
-    const response = await fetch("/api/assistant/voice", { method: "POST" });
+    const response = await apiFetch(url, { method: "POST" });
     if (response.status === 503 || response.status === 403) return "unavailable";
     if (!response.ok) return null;
     return (await response.json()) as VoiceSession;
@@ -78,6 +81,24 @@ function greeting(firstName: string) {
 }
 const BACK = ["I'm here. Go ahead.", "I'm back. What's next?", "Yes, I'm listening."];
 
+/** A new bot's orientation: the bot runs the meeting, on its own page. */
+export type OrientationStage = {
+  agentId: string;
+  botName: string;
+  business: string;
+  /** They have started before: pick up where they left off. */
+  resume: boolean;
+  onEnd?: () => void;
+};
+
+function orientationGreeting(firstName: string, stage: OrientationStage) {
+  const name = firstName || "there";
+  if (stage.resume) {
+    return `Welcome back, ${name}. Let's pick up where we left off. Is there anything about ${stage.business} you've been thinking about since we last spoke?`;
+  }
+  return `Hi ${name}, I'm ${stage.botName}, the new assistant for ${stage.business}. Before I start talking to your customers, I'd like to learn how the business works from you. In your own words, what does ${stage.business} do, and where do you want to take it?`;
+}
+
 const wordsOf = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
 const CUT_IN = /\b(stop|wait|hold on|hang on|hold up|excuse me|sorry|actually|no no)\b/i;
@@ -93,7 +114,9 @@ function isUserSpeech(heard: string, aiSaying: string) {
   const cue = heard.match(CUT_IN)?.[0];
   if (cue && !wordsOf(cue).every((w) => known.has(w))) return true;
   const novel = said.filter((w) => !known.has(w));
-  return novel.length >= 2 && novel.length / said.length > 0.5;
+  // Two new words is someone talking; one clear new word is enough once the
+  // AI's own sentence has moved on (its echo arrives in whole phrases).
+  return (novel.length >= 2 && novel.length / said.length > 0.4) || (said.length === 1 && novel.length === 1 && novel[0].length >= 4);
 }
 
 /** How long a pause means they have finished talking. */
@@ -107,6 +130,8 @@ function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
 
 const YES = /^(yes|yeah|yep|yup|sure|ok(ay)?|confirm(ed)?|go ahead|do it|please do|correct)\b/i;
 const NO = /^(no|nope|cancel|stop|don'?t|wait|hold on|never ?mind)\b/i;
+/** For anything that can't be undone, "yeah" isn't enough. */
+const CONFIRM = /\b(confirm(ed)?|yes,? (delete|remove|suspend|go ahead)|delete it|remove it|suspend (them|him|her)|that'?s (exactly )?right)\b/i;
 
 const historyOf = (turns: Turn[]) =>
   turns.filter((t) => t.text.trim()).map((t) => ({ role: t.role === "you" ? "user" : "assistant", content: t.text }));
@@ -125,7 +150,21 @@ const LABEL: Record<Status, string> = {
  * the Auvryx admin gets the platform operations AI. Tasks are only carried
  * out after the user confirms, by tapping or by saying yes.
  */
-export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstName: string }) {
+export function AssistantOrb({
+  mode,
+  firstName,
+  embedded = false,
+  stage,
+}: {
+  mode: AssistantMode;
+  firstName: string;
+  /** On a client's own dashboard (inside our iframe), not in Auvryx itself. */
+  embedded?: boolean;
+  /** Run a bot's orientation meeting instead of the dashboard AI. */
+  stage?: OrientationStage;
+}) {
+  const pathname = usePathname();
+  const voiceUrl = stage ? `/api/assistant/voice?orientation=${encodeURIComponent(stage.agentId)}` : "/api/assistant/voice";
   const handsFree = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -141,6 +180,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   useEffect(() => { chosenVoice.current = dropStyle.voiceId; }, [dropStyle.voiceId]);
   /** A document the AI has put on screen. */
   const [viewer, setViewer] = useState<{ href: string; title: string } | null>(null);
+  /** On their own dashboard, Auvryx pages open in a new tab, from a link they tap. */
+  const [linkOut, setLinkOut] = useState<{ href: string; label: string } | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<AssistantPending | null>(null);
@@ -150,6 +191,11 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
   const [activity, setActivity] = useState("");
+  /** Background work that finished: told as soon as there's a natural moment. */
+  const [news, setNews] = useState<{ id: string; text: string }[]>([]);
+  const newsRef = useRef<{ id: string; text: string }[]>([]);
+  const jobsRunning = useRef(false);
+  const announceRef = useRef<() => void>(() => {});
 
   const generation = useRef(0);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -275,7 +321,19 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       setInterim(latest);
       // Answer as soon as they pause, not when the browser decides they've stopped.
       clearTimeout(pause);
-      if (latest) pause = setTimeout(() => { try { rec.stop(); } catch {} }, END_OF_TURN_MS);
+      if (latest) pause = setTimeout(finish, END_OF_TURN_MS);
+    };
+    // They've paused: answer now rather than waiting for the browser to wind
+    // the microphone down (which can add half a second).
+    let answered = false;
+    const finish = () => {
+      if (answered || recognition.current !== rec || !latest) return;
+      answered = true;
+      recognition.current = null;
+      if (bargeClaim.current === claim) bargeClaim.current = null;
+      setInterim("");
+      try { rec.abort(); } catch {}
+      askRef.current(latest);
     };
     rec.onerror = (event) => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
@@ -339,7 +397,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     });
     if (!neural.current) return browserVoice;
     try {
-      const response = await fetch("/api/tts", {
+      const response = await apiFetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -407,8 +465,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const takeVoiceSession = useCallback(async (): Promise<VoiceSession | null> => {
     if (!liveAvailable.current) return null;
     let held = voiceSession.current;
-    if (!held || Date.now() - held.at > 12 * 60_000) held = { at: Date.now(), promise: fetchVoiceSession() };
-    voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+    if (!held || Date.now() - held.at > 12 * 60_000) held = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
+    voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
     const session = await held.promise;
     if (session === "unavailable") {
       liveAvailable.current = false;
@@ -416,8 +474,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       return null;
     }
     if (session) defaultVoice.current = session.voiceId;
-    return session && chosenVoice.current ? { ...session, voiceId: chosenVoice.current } : session;
-  }, []);
+    return session && chosenVoice.current && !stage ? { ...session, voiceId: chosenVoice.current } : session;
+  }, [stage, voiceUrl]);
 
   /** Say something complete (a greeting, a short reply) in the live voice. */
   const speak = useCallback((text: string) => {
@@ -450,7 +508,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   /** Fetch a voice token ahead of time (on hover), so the greeting is instant. */
   function prefetchVoice() {
     if (liveAvailable.current && !voiceSession.current) {
-      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
     }
   }
 
@@ -475,7 +533,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       // No Web Audio: clips still play straight from the audio element.
     }
     if (liveAvailable.current && !voiceSession.current) {
-      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
     }
   }
 
@@ -484,6 +542,27 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     turnsRef.current = next;
     setTurns(next);
   };
+
+  /** Check on background work; finished jobs become news to tell them. */
+  const checkJobs = useCallback(async () => {
+    if (stage) return;
+    try {
+      const response = await apiFetch("/api/assistant/jobs");
+      if (!response.ok) return;
+      const data = (await response.json()) as { running: { id: string }[]; finished: { id: string; status: string; title: string; result: string }[] };
+      jobsRunning.current = data.running.length > 0;
+      const fresh = data.finished.filter((j) => !newsRef.current.some((n) => n.id === j.id));
+      if (!fresh.length) return;
+      newsRef.current = [
+        ...newsRef.current,
+        ...fresh.map((j) => ({ id: j.id, text: j.status === "done" ? j.result : `${j.title} didn't work: ${j.result}` })),
+      ];
+      setNews(newsRef.current);
+      announceRef.current();
+    } catch {
+      // Try again on the next check.
+    }
+  }, [stage]);
 
   const call = useCallback(async (payload: Record<string, unknown>) => {
     const gen = generation.current;
@@ -568,10 +647,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     };
 
     try {
-      const response = await fetch("/api/assistant", {
+      const response = await apiFetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ voice: voiceRef.current, ...payload }),
+        body: JSON.stringify({ voice: voiceRef.current, ...(stage ? { orientation: stage.agentId } : {}), ...payload }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -621,6 +700,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       if (failure && !text) throw new Error(failure);
       if (failure) setError(failure);
       voiceEnd();
+      void checkJobs();
     } catch (caught) {
       if (gen !== generation.current) return;
       setActivity("");
@@ -633,7 +713,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
       setStatus("idle");
     }
-  }, [enqueueSpeech, finishSpeech, listen, takeVoiceSession]);
+  }, [checkJobs, enqueueSpeech, finishSpeech, listen, stage, takeVoiceSession]);
 
   const confirmTask = useCallback(() => {
     const task = pendingRef.current;
@@ -660,8 +740,19 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     const clean = text.trim();
     if (!clean) return;
     if (pendingRef.current) {
-      if (YES.test(clean)) return confirmTask();
+      const strict = pendingRef.current.destructive;
       if (NO.test(clean)) return cancelTask();
+      if (strict ? CONFIRM.test(clean) : YES.test(clean)) return confirmTask();
+      if (strict && YES.test(clean)) {
+        // A casual "yeah" to a permanent change: ask once more, plainly.
+        generation.current += 1;
+        stopVoices();
+        addTurn({ role: "you", text: clean });
+        const check = "Just to be safe, this one can't be undone. Say \"confirm\" and I'll do it, or \"cancel\".";
+        addTurn({ role: "ai", text: check });
+        speak(check);
+        return;
+      }
       setPending(null); // they moved on: the proposed task is dropped
       pendingRef.current = null;
     }
@@ -669,12 +760,17 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     stopVoices();
     addTurn({ role: "you", text: clean });
     void call({ messages: historyOf(turnsRef.current) });
-  }, [call, cancelTask, confirmTask, stopVoices]);
+  }, [call, cancelTask, confirmTask, speak, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
   // The AI operating the dashboard.
   uiRef.current = (action: UiAction) => {
-    if (action.kind === "navigate") { setViewer(null); router.push(action.href); }
+    if (stage) { if (action.kind === "end") ending.current = true; return; }
+    if (action.kind === "download") { void download(action.href); return; }
+    if (embedded && (action.kind === "navigate" || action.kind === "view")) {
+      setLinkOut({ href: action.href, label: action.kind === "view" ? `Open the ${action.title.toLowerCase()}` : "Open in Auvryx" });
+    }
+    else if (action.kind === "navigate") { setViewer(null); router.push(action.href); }
     else if (action.kind === "view") setViewer({ href: action.href, title: action.title });
     else if (action.kind === "transcript") setTranscript(action.show);
     else if (action.kind === "close_view") setViewer(null);
@@ -682,15 +778,80 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   };
   closeRef.current = () => closeOrb();
 
+  /** Downloads go through apiFetch so they work on a client's own site too. */
+  async function download(href: string) {
+    try {
+      const response = await apiFetch(href);
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "The download didn't work.");
+      }
+      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "export.csv";
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The download didn't work.");
+    }
+  }
+
+  /** Say the news, once, and remember it has been said. */
+  const tellNews = useCallback(() => {
+    const items = newsRef.current;
+    if (!items.length) return "";
+    newsRef.current = [];
+    setNews([]);
+    void apiFetch("/api/assistant/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: items.map((n) => n.id) }),
+    }).catch(() => undefined);
+    return `Quick update: ${items.map((n) => n.text).join(" ")}`;
+  }, []);
+
+  // Look on arrival, then keep checking while something is running.
+  useEffect(() => {
+    if (stage || embedded) return;
+    void checkJobs();
+    const timer = setInterval(() => {
+      if (jobsRunning.current && document.visibilityState === "visible") void checkJobs();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [checkJobs, embedded, stage]);
+
+  // If news arrives mid-conversation, say it at the next quiet moment.
+  announceRef.current = () => {
+    if (!open || !newsRef.current.length) return;
+    if (statusRef.current !== "listening" || interim) {
+      setTimeout(() => announceRef.current(), 3_000);
+      return;
+    }
+    const text = tellNews();
+    if (!text) return;
+    generation.current += 1;
+    stopVoices();
+    addTurn({ role: "ai", text });
+    speak(text);
+  };
+
   /** Straight into the conversation: a greeting, no briefing, no waiting. */
   function greet(again: boolean) {
     generation.current += 1;
     stopVoices();
-    const text = again ? pick(BACK) : greeting(firstName);
+    const update = stage ? "" : tellNews();
+    const text = stage ? (again ? pick(BACK) : orientationGreeting(firstName, stage))
+      : update ? `${again ? "" : `Hey ${firstName || "there"}. `}${update}`
+      : again ? pick(BACK) : greeting(firstName);
     addTurn({ role: "ai", text });
     speak(text);
+    if (stage) return;
     // Load what the first question needs while the greeting plays.
-    void fetch("/api/assistant", {
+    void apiFetch("/api/assistant", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ warm: true }),
@@ -712,6 +873,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     setTranscript(false);
     setViewer(null);
     setCustomizing(false);
+    stage?.onEnd?.();
   }
 
   function restart() {
@@ -772,7 +934,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         setStatus("thinking");
         const form = new FormData();
         form.set("audio", new Blob(chunks, { type: rec.mimeType }));
-        const response = await fetch("/api/stt", { method: "POST", body: form });
+        const response = await apiFetch("/api/stt", { method: "POST", body: form });
         const data = (await response.json()) as { text?: string; error?: string };
         if (data.text) ask(data.text);
         else { setError(data.error || "I didn't catch that. Try again or type it."); setStatus("idle"); }
@@ -805,6 +967,16 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   });
   useEffect(() => () => { generation.current += 1; stopVoices(); }, [stopVoices]);
 
+  // On a client's dashboard, the iframe is only as big as the drop needs.
+  useEffect(() => {
+    if (!embedded) return;
+    const [w, h] = !open ? [floatSizeFor(dropStyle) + 40, floatSizeFor(dropStyle) + 40]
+      : transcript ? [460, 760]
+      : customizing ? [420, 760]
+      : [400, pending || linkOut ? 300 : 240];
+    window.parent.postMessage({ type: "auvryx-drop-size", width: w, height: h, side: dropStyle.side }, "*");
+  }, [embedded, open, transcript, customizing, pending, linkOut, dropStyle]);
+
   // The drop moves with the voice: louder speech, bigger ripple.
   useEffect(() => {
     if (!open) return;
@@ -836,10 +1008,97 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const vars = dropVars(dropStyle);
   const glow = dropGlow(dropStyle);
   const left = dropStyle.side === "left";
-  const corner = left ? "left-4 lg:left-6" : "right-4 lg:right-6";
+  const corner = embedded ? (left ? "left-4" : "right-4") : left ? "left-4 lg:left-6" : "right-4 lg:right-6";
+  const bottom = embedded ? "bottom-4" : "bottom-[5.5rem] lg:bottom-6";
   const customizer = customizing && (
     <DropCustomizer style={dropStyle} onChange={setDropStyle} onClose={() => setCustomizing(false)} />
   );
+
+  // A bot's orientation has its own drop on the page: the corner one steps aside.
+  if (!stage && !embedded && pathname?.endsWith("/orientation")) return null;
+
+  if (stage) {
+    const size = 168;
+    return (
+      <div style={vars} className="flex flex-col items-center text-center">
+        <button
+          type="button"
+          onClick={open ? dropPressed : openOrb}
+          onPointerEnter={prefetchVoice}
+          onFocus={prefetchVoice}
+          disabled={status === "thinking"}
+          aria-label={!open ? `Start the meeting with ${stage.botName}` : status === "speaking" ? "Interrupt" : "Talk"}
+          className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+          style={{ width: size + 24, height: size + 24, ...glow }}
+        >
+          {(!open || status !== "idle") && (
+            <>
+              <span className="drop-ripple" />
+              <span className="drop-ripple [animation-delay:1.2s]" />
+            </>
+          )}
+          <span ref={drop} className="water-drop" style={{ width: size, height: size }} data-state={!open ? "idle" : status === "recording" ? "listening" : status} />
+        </button>
+
+        {!open ? (
+          <button type="button" onClick={openOrb} onPointerEnter={prefetchVoice} className="liquid-glass-lime mt-6 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">
+            {stage.resume ? "Continue the meeting" : "Start the meeting"}
+          </button>
+        ) : (
+          <>
+            <p role="status" aria-live="polite" className={cn("mt-5 font-mono text-[11px] uppercase tracking-[0.08em]", error ? "text-red-500" : "text-ink/60")}>
+              {error
+                ? error
+                : status === "thinking"
+                  ? <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
+                  : status === "speaking" ? "Speaking · just talk to cut in"
+                  : status === "idle" && handsFree && muted ? "Muted"
+                  : LABEL[status]}
+            </p>
+            {interim && <p className="mt-2 max-w-md text-sm text-ink/60">{interim}</p>}
+            <div className="glass-dark mt-4 flex items-center gap-0.5 rounded-full p-1 text-white shadow-lg">
+              <button type="button" onClick={micPressed} aria-pressed={handsFree ? !muted : status === "recording"} title={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"} className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                {handsFree && muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+              </button>
+              <button type="button" onClick={() => setTranscript((v) => !v)} aria-pressed={transcript} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                <MessageSquareText className="size-4" />
+              </button>
+              <button type="button" onClick={closeOrb} title="Pause the meeting" aria-label="Pause the meeting" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                <X className="size-4" />
+              </button>
+            </div>
+            {transcript && (
+              <div className="mt-6 w-full max-w-xl text-left">
+                <div ref={scroller} className="max-h-80 space-y-3 overflow-y-auto rounded-2xl border border-black/5 bg-white/60 p-4" aria-live="polite">
+                  {turns.map((turn) => (
+                    <div key={turn.id} className={cn("flex", turn.role === "you" ? "justify-end" : "justify-start")}>
+                      <p className={cn("max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6", turn.role === "you" ? "bg-signal text-signal-foreground" : "bg-black/[0.05] text-ink")}>
+                        {turn.role === "ai" ? (turn.text ? speakable(turn.text) : "…") : turn.text}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <form onSubmit={submitTyped} className="mt-3 flex items-center gap-2">
+                  <label htmlFor="orientation-input" className="sr-only">Type your answer</label>
+                  <input
+                    id="orientation-input"
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                    maxLength={4000}
+                    placeholder="Or type your answer…"
+                    className="h-10 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-signal"
+                  />
+                  <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="liquid-glass-lime flex size-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40">
+                    <Send className="size-4" />
+                  </button>
+                </form>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -853,10 +1112,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
           aria-label={`Talk to ${title.toLowerCase()}`}
           title={`Talk to ${title.toLowerCase()}`}
           style={vars}
-          className={cn("group fixed bottom-[5.5rem] z-50 flex items-center gap-3 lg:bottom-6", corner, left && "flex-row-reverse")}
+          className={cn("group fixed z-50 flex items-center gap-3", bottom, corner, left && "flex-row-reverse")}
         >
-          <span className="pointer-events-none hidden rounded-full bg-ink/85 px-3 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:block">
-            {mode === "admin" ? "Ask the operations AI" : `Hi ${firstName || "there"}, talk to me`}
+          <span className={cn("pointer-events-none hidden rounded-full bg-ink/85 px-3 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100", !embedded && "sm:block")}>
+            {news.length ? `${news.length === 1 ? "An update" : `${news.length} updates`} for you` : mode === "admin" ? "Ask the operations AI" : `Hi ${firstName || "there"}, talk to me`}
           </span>
           <span
             className="relative flex items-center justify-center transition-transform duration-300 group-hover:scale-110 group-focus-visible:scale-110"
@@ -865,17 +1124,33 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
           >
             <span className="drop-ripple" />
             <span className="water-drop" style={{ width: floatSize, height: floatSize }} data-state="idle" />
+            {news.length > 0 && (
+              <span className="absolute right-0 top-0 flex size-5 items-center justify-center rounded-full bg-signal text-[10px] font-bold text-signal-foreground shadow" aria-label={`${news.length} update${news.length > 1 ? "s" : ""}`}>
+                {news.length}
+              </span>
+            )}
           </span>
         </button>
       )}
 
       {/* Talking: just the drop, no chat screen */}
       {open && !transcript && (
-        <div role="dialog" aria-label={title} style={vars} className={cn("fixed bottom-[5.5rem] z-50 flex flex-col gap-2 lg:bottom-6", corner, left ? "items-start" : "items-end")}>
+        <div role="dialog" aria-label={title} style={vars} className={cn("fixed z-50 flex flex-col gap-2", bottom, corner, left ? "items-start" : "items-end")}>
           {customizer}
+          {linkOut && (
+            <a
+              href={linkOut.href}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setLinkOut(null)}
+              className="glass-dark rounded-full px-4 py-2 text-xs font-medium text-white shadow-xl hover:bg-white/10"
+            >
+              {linkOut.label} ↗
+            </a>
+          )}
           {pending && (
             <div className="glass-dark flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-white shadow-xl">
-              <span className="text-xs text-white/80">Say yes, or</span>
+              <span className="text-xs text-white/80">{pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
               <button type="button" onClick={confirmTask} className="liquid-glass-lime inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold">
                 <Check className="size-3.5" /> Confirm
               </button>
@@ -950,8 +1225,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
           aria-label={title}
           style={vars}
           className={cn(
-            "glass-dark fixed inset-2 z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-white shadow-2xl sm:inset-auto sm:bottom-6 sm:h-[min(42rem,calc(100vh-3rem))] sm:w-[26rem]",
-            left ? "sm:left-6" : "sm:right-6"
+            "glass-dark fixed z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-white shadow-2xl",
+            embedded
+              ? "inset-2"
+              : cn("inset-2 sm:inset-auto sm:bottom-6 sm:h-[min(42rem,calc(100vh-3rem))] sm:w-[26rem]", left ? "sm:left-6" : "sm:right-6")
           )}
         >
           {customizer && <div className="absolute right-3 top-14 z-10">{customizer}</div>}
@@ -1052,7 +1329,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                     Cancel
                   </button>
                 </div>
-                <p className="mt-2 text-[11px] text-white/45">Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</p>
+                <p className="mt-2 text-[11px] text-white/45">
+                  {pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</>}
+                </p>
               </div>
             )}
             {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
@@ -1123,8 +1402,8 @@ function RecordCard({ card }: { card: AssistantCard }) {
     </span>
   );
   if (!card.href) return body;
-  // PDFs open in a new tab so the conversation stays put.
-  return card.href.startsWith("/api/")
+  // PDFs and web sources open in a new tab so the conversation stays put.
+  return card.href.startsWith("/api/") || /^https?:\/\//.test(card.href)
     ? <a href={card.href} target="_blank" rel="noreferrer">{body}</a>
     : <Link href={card.href}>{body}</Link>;
 }

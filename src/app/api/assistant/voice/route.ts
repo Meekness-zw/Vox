@@ -1,6 +1,8 @@
-import { getSession } from "@/lib/auth/session-cookies";
+import { assistantSession } from "@/lib/assistant/request-session";
 import { allowRequest } from "@/lib/api-security";
-import { assistantContextFor } from "@/lib/assistant/access";
+import { assistantContextFor, baseContextFor } from "@/lib/assistant/access";
+import { orientationAgentFor } from "@/lib/assistant/orientation";
+import { resolveElevenLabsVoiceId } from "@/lib/voice/elevenlabs-voices";
 import { requestVoiceToken } from "@/lib/python-bot";
 
 /**
@@ -9,14 +11,21 @@ import { requestVoiceToken } from "@/lib/python-bot";
  * writes. Tokens expire after 15 minutes and work once.
  */
 export async function POST(req: Request) {
-  const session = await getSession();
+  const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
-  const ctx = await assistantContextFor(session);
+  // In a bot's orientation, the bot speaks in its own voice.
+  const orientationId = new URL(req.url).searchParams.get("orientation") ?? "";
+  const agent = orientationId && !session.embedded
+    ? await orientationAgentFor(baseContextFor(session), orientationId)
+    : null;
+  if (orientationId && !agent) return Response.json({ error: "Not available." }, { status: 403 });
+  const ctx = agent ? baseContextFor(session) : await assistantContextFor(session);
   if (!ctx) return Response.json({ error: "Not available." }, { status: 403 });
   if (!(await allowRequest(req, `assistant-voice:${ctx.userId}`, 40))) {
     return Response.json({ error: "Too many requests." }, { status: 429 });
   }
-  const voice = await requestVoiceToken(ctx.mode);
+  const voice = await requestVoiceToken(agent ? "client" : ctx.mode);
+  if (voice && agent?.voice) voice.voiceId = resolveElevenLabsVoiceId(agent.voice);
   if (!voice) return Response.json({ error: "voice_unavailable" }, { status: 503 });
   return Response.json(voice, { headers: { "cache-control": "no-store" } });
 }

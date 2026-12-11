@@ -503,6 +503,50 @@ create table if not exists meta_data_deletion_requests (
   connections_removed integer not null default 0,
   created_at timestamptz not null default now()
 );
+-- A new bot's orientation: an interview with the owner before it starts
+-- work. What it learns is kept here and saved to the knowledge base.
+create table if not exists bot_orientations (
+  agent_id text primary key,
+  workspace_id text not null,
+  status text not null default 'not_started',
+  facts jsonb not null default '[]'::jsonb,
+  requests jsonb not null default '[]'::jsonb,
+  summary text not null default '',
+  knowledge_source_id text,
+  started_at timestamptz,
+  completed_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- The AI drop on a client's own admin dashboard (their website). Off by
+-- default; the client turns it on and lists the sites it may appear on.
+create table if not exists dashboard_embeds (
+  workspace_id text primary key,
+  enabled boolean not null default false,
+  embed_key text not null unique,
+  allowed_domains jsonb not null default '[]'::jsonb,
+  identity_secret text,
+  updated_at timestamptz not null default now()
+);
+
+-- Work the dashboard AI is doing in the background (building a client's
+-- bot, setting up an account). It tells the person when each one finishes.
+create table if not exists assistant_jobs (
+  id text primary key,
+  workspace_id text not null,
+  user_id text not null,
+  kind text not null,
+  title text not null,
+  status text not null default 'running',
+  result text not null default '',
+  href text,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz,
+  announced_at timestamptz
+);
+create index if not exists assistant_jobs_user_idx
+  on assistant_jobs (user_id, announced_at, created_at desc);
+
 -- What the dashboard AI has learned about how each person likes to talk
 -- (formal or casual, brief or detailed, preferences), so it can adapt.
 create table if not exists assistant_profiles (
@@ -512,6 +556,7 @@ create table if not exists assistant_profiles (
   turns_learned integer not null default 0,
   updated_at timestamptz not null default now()
 );
+alter table assistant_profiles add column if not exists work_notes text not null default '';
 create unique index if not exists social_connections_id_ws_unique
   on social_connections (id,workspace_id);
 create index if not exists social_connections_ws_idx
@@ -1053,6 +1098,9 @@ alter table strategist_messages enable row level security;
 alter table social_connections enable row level security;
 alter table meta_data_deletion_requests enable row level security;
 alter table assistant_profiles enable row level security;
+alter table dashboard_embeds enable row level security;
+alter table bot_orientations enable row level security;
+alter table assistant_jobs enable row level security;
 alter table social_posts enable row level security;
 alter table social_post_targets enable row level security;
 alter table strategist_automation_settings enable row level security;

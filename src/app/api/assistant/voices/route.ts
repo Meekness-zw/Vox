@@ -1,4 +1,4 @@
-import { getSession } from "@/lib/auth/session-cookies";
+import { assistantSession } from "@/lib/assistant/request-session";
 import { assistantContextFor } from "@/lib/assistant/access";
 import { requestVoiceList, type VoiceOption } from "@/lib/python-bot";
 
@@ -15,8 +15,8 @@ const STANDARD: VoiceOption[] = [
 ];
 
 /** Voices the user can pick for their AI drop. */
-export async function GET() {
-  const session = await getSession();
+export async function GET(req: Request) {
+  const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
   if (!(await assistantContextFor(session))) return Response.json({ error: "Not available." }, { status: 403 });
   const voices = (await requestVoiceList()) ?? STANDARD;

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Check, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
 import type { VoiceOption } from "@/lib/python-bot";
+import { apiFetch } from "@/lib/assistant/client-auth";
 import { cn } from "@/lib/utils";
 
 /** How a user likes their AI drop to look. Saved on this device. */
@@ -203,7 +204,7 @@ function VoicePicker({ style, onChange }: { style: DropStyle; onChange: (patch: 
 
   useEffect(() => {
     let live = true;
-    fetch("/api/assistant/voices")
+    apiFetch("/api/assistant/voices")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("unavailable"))))
       .then((data: { voices?: VoiceOption[] }) => { if (live) setVoices(data.voices ?? []); })
       .catch(() => { if (live) setFailed(true); });
@@ -224,7 +225,7 @@ function VoicePicker({ style, onChange }: { style: DropStyle; onChange: (patch: 
     setPlaying(voice.id);
     let url = voice.previewUrl;
     if (!url) {
-      const response = await fetch("/api/tts", {
+      const response = await apiFetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: `Hi, I'm ${voice.name}. This is how I'd sound talking you through your day.`, voice: `elevenlabs:${voice.id}` }),

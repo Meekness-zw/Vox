@@ -1,12 +1,14 @@
-import { getSession } from "@/lib/auth/session-cookies";
+import { assistantSession } from "@/lib/assistant/request-session";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
-import { assistantContextFor } from "@/lib/assistant/access";
+import { assistantContextFor, baseContextFor } from "@/lib/assistant/access";
+import { orientationAgentFor, orientationTurn } from "@/lib/assistant/orientation";
 import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent } from "@/lib/assistant/engine";
 import { after } from "next/server";
 import { learnStyle, shouldLearn } from "@/lib/assistant/style";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
 
-export const maxDuration = 120;
+// Long enough for background work (a bot build) started from a confirmed task.
+export const maxDuration = 300;
 
 /**
  * The dashboard orb. A client talks with their Business AI about their own
@@ -15,9 +17,25 @@ export const maxDuration = 120;
  */
 export async function POST(req: Request) {
   if (bodyTooLarge(req, 200_000)) return Response.json({ error: "Request is too large." }, { status: 413 });
-  const session = await getSession();
+  const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
-  const ctx = await assistantContextFor(session);
+
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown };
+  try {
+    body = await req.json() as typeof body;
+  } catch {
+    return Response.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  // A new bot's orientation interview: any plan, owners and admins only.
+  const orientationId = typeof body.orientation === "string" && !session.embedded ? body.orientation : "";
+  const orientationCtx = orientationId ? baseContextFor(session) : null;
+  const orientationAgent = orientationCtx ? await orientationAgentFor(orientationCtx, orientationId) : null;
+  if (orientationId && !orientationAgent) {
+    return Response.json({ error: "Only the business's owner or an admin can run this bot's orientation." }, { status: 403 });
+  }
+
+  const ctx = orientationCtx ?? await assistantContextFor(session);
   if (!ctx) {
     return Response.json({
       error: "Your AI is included from the Growth plan once your bot is live.",
@@ -26,13 +44,6 @@ export async function POST(req: Request) {
   // Every turn costs a model call, so keep it human-paced.
   if (!(await allowRequest(req, `assistant:${ctx.userId}`, 30))) {
     return Response.json({ error: "Let's slow down a little. Try again in a minute." }, { status: 429 });
-  }
-
-  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown };
-  try {
-    body = await req.json() as typeof body;
-  } catch {
-    return Response.json({ error: "Invalid request." }, { status: 400 });
   }
   const messages = (Array.isArray(body.messages) ? body.messages : []) as AssistantTurnMessage[];
   const voice = body.voice === true;
@@ -46,7 +57,7 @@ export async function POST(req: Request) {
     (m): m is AssistantTurnMessage =>
       Boolean(m) && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && !m.content.startsWith("[TOOL_RESULT]"),
   );
-  if (!body.confirm && shouldLearn(said)) {
+  if (!body.confirm && !orientationAgent && shouldLearn(said)) {
     after(() => learnStyle(ctx, said).catch((error) => console.error("Assistant style learning failed", error)));
   }
 
@@ -59,7 +70,9 @@ export async function POST(req: Request) {
         try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { open = false; }
       };
       try {
-        if (typeof body.confirm === "string" && body.confirm) {
+        if (orientationAgent && orientationCtx) {
+          await orientationTurn({ ctx: orientationCtx, agent: orientationAgent, messages, voice, emit });
+        } else if (typeof body.confirm === "string" && body.confirm) {
           await confirmAssistantTask({ ctx, token: body.confirm, messages, voice, emit });
         } else {
           await assistantTurn({ ctx, messages, voice, emit });

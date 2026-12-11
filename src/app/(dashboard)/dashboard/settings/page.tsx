@@ -4,6 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { getSession } from "@/lib/auth/session-cookies";
+import { DashboardDropCard } from "@/components/dashboard/dashboard-drop-card";
+import { getEmbedForWorkspace } from "@/lib/assistant/embed";
+import { assistantModeFor } from "@/lib/assistant/access";
 import { getCalendarConnection, getCrmConnection, getOrCreateWidgetConfig, getWhatsAppProfile, getWorkspaceSendingNumber, getWorkspaceWhatsAppSenderSid, listAgents, listAuditEvents, listTeamInvitations, listWorkspaceUsers } from "@/lib/repository";
 import { hasCalendarCredentials } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
@@ -40,6 +43,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     getWhatsAppProfile(workspaceId),
     getWorkspaceWhatsAppSenderSid(workspaceId),
   ]);
+
+  const [dropEmbed, dropEligible] = await Promise.all([
+    getEmbedForWorkspace(workspaceId).catch(() => null),
+    session ? assistantModeFor({ ...session, role: "Owner" }).then(Boolean) : Promise.resolve(false),
+  ]);
+  const canManageDrop = ["Owner", "Admin"].includes(team.find((m) => m.id === session?.userId)?.role ?? session?.role ?? "");
 
   return (
     <>
@@ -91,6 +100,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <p className="mb-2 text-sm text-muted-foreground">Copy and send this link directly to your teammate. It expires in seven days.</p>
           <Input readOnly value={inviteUrl} />
         </CardContent></Card>}
+
+        <DashboardDropCard embed={dropEmbed} eligible={dropEligible} canManage={canManageDrop} appUrl={appUrl} />
 
         <Card><CardHeader><CardTitle className="flex items-center gap-2"><Code2 className="size-4 text-primary" />Website chat widget</CardTitle>
           <p className="text-sm text-muted-foreground">Paste this before the closing body tag on the client website.</p></CardHeader>

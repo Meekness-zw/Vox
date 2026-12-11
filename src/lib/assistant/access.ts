@@ -35,3 +35,18 @@ export async function assistantContextFor(session: Session): Promise<AssistantCo
     role: session.role ?? "",
   };
 }
+
+/**
+ * For a bot's orientation interview: any plan, but only the business's
+ * owners and admins (the bot is theirs to brief).
+ */
+export function baseContextFor(session: Session): AssistantContext {
+  return {
+    mode: isVoxAdmin(session.email) ? "admin" : "client",
+    workspaceId: session.workspaceId,
+    userId: session.userId,
+    email: session.email,
+    name: session.name ?? "",
+    role: session.role ?? "",
+  };
+}

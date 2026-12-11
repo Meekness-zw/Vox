@@ -110,7 +110,13 @@ export async function login(
       name: user.name,
     })
   );
-  redirect("/dashboard");
+  redirect(safeReturnPath(formData.get("from")));
+}
+
+/** Only addresses inside Auvryx, so a link can't send someone elsewhere after signing in. */
+function safeReturnPath(value: FormDataEntryValue | null) {
+  const path = typeof value === "string" ? value : "";
+  return /^\/(?![\/\\])[\w\-./?=&%]*$/.test(path) && !path.startsWith("/login") ? path : "/dashboard";
 }
 
 export async function signup(

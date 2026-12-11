@@ -7,6 +7,7 @@ import { getAgentById, listAdminBots } from "@/lib/repository";
 import { getSession } from "@/lib/auth/session-cookies";
 import type { Agent } from "@/lib/types";
 import { isVoxAdmin } from "@/lib/admin";
+import { getOrientation } from "@/lib/assistant/orientation";
 
 function blankAgent(): Agent { return {
   id: `ag_${crypto.randomUUID()}`,
@@ -45,6 +46,10 @@ export default async function AgentBuilderPage({
   const agent = isNew ? blankAgent() : await getAgentById(id, workspaceId);
 
   if (!agent) notFound();
+  // Orientation runs in the person's own workspace, by its owner or an admin.
+  const canOrient = !isNew && session && workspaceId === session.workspaceId
+    && (["Owner", "Admin"].includes(session.role ?? "") || admin);
+  const orientation = canOrient ? await getOrientation(agent.id, session.workspaceId) : null;
 
   return (
     <>
@@ -56,6 +61,23 @@ export default async function AgentBuilderPage({
         >
           <ArrowLeft className="size-4" /> Back to agents
         </Link>
+        {orientation && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white/60 p-4">
+            <div>
+              <p className="text-sm font-semibold text-ink">
+                {orientation.status === "done" ? "Orientation complete" : orientation.status === "in_progress" ? "Orientation in progress" : "Orientation"}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {orientation.status === "done"
+                  ? `${agent.name} learned ${orientation.facts.length} things about the business. Run it again when things change.`
+                  : `A short spoken meeting where ${agent.name || "the bot"} learns how the business works and asks for anything it needs.`}
+              </p>
+            </div>
+            <Link href={`/dashboard/agents/${agent.id}/orientation`} className="liquid-glass-lime inline-flex h-10 items-center rounded-full px-5 text-sm font-semibold">
+              {orientation.status === "done" ? "Redo orientation" : orientation.status === "in_progress" ? "Continue orientation" : "Start orientation"}
+            </Link>
+          </div>
+        )}
         <AgentBuilder agent={agent} isNew={isNew} workspaceId={workspaceId} />
       </div>
     </>

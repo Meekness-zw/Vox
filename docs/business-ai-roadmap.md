@@ -45,6 +45,38 @@ tested before the next one starts.
 - [x] Customize: colour, size, movement, shimmer, glow, corner, and the voice (male or female, any voice in the ElevenLabs account)
 - [ ] Customizations follow the person across devices (saved per device for now)
 
+### A right hand, not a search box
+
+- [x] Thinks and challenges: pushes back on weak plans, brings its own ideas, never repeats the same answer
+- [x] Keeps learning how each person works (decisions, how they handle clients, standing rules), not just how they talk; "remember" saves a note on the spot
+- [x] Admin: "we have a new client" → sets up the workspace, plan, profile, bot request and owner invite, then builds the bot in the background
+- [x] Background work: the drop announces when it's done (spoken if open, a badge if closed)
+- [x] Edit company profiles, add or delete knowledge, export any records as a spreadsheet
+- [x] Always listening, even while it talks; answers the moment you pause
+- [x] Two speeds: quick answers straight away, real thinking ("let me think that through") only when it's needed
+- [x] Talks about anything: searches the web live for news, markets and what's happening in an industry
+- [x] Careful with anything permanent: checks it's the exact right item, and deletes need a clear "confirm"
+- [ ] Set the deeper-thinking model on Railway (`VOX_ASSISTANT_DEEP_MODEL`)
+- [ ] Delete or void invoices, documents and appointments; manage numbers and WhatsApp from the drop
+
+### The drop on a client's own admin dashboard
+
+- [x] Client switches it on in Settings, lists their website domains, and pastes one script tag (off by default)
+- [x] Sign in with an Auvryx pop-up once; the drop remembers them for 30 days
+- [x] Seamless sign-in: the client's server signs a short pass with their secret, so no pop-up
+- [x] Pages and documents open in Auvryx in a new tab; the key can be reset at any time
+- [ ] Database tables created live (`npm run db:migrate`)
+
+## Bot orientation (new bot interviews the owner)
+
+- [x] "Start orientation" on each bot's page, for the owner or an admin
+- [x] A spoken meeting in the bot's own voice: what the business does, the vision, services, prices, policies, tone
+- [x] The bot asks for anything it is missing; the list shows beside the meeting
+- [x] What it learns is saved as it goes and added to the knowledge base, replacing the previous notes
+- [x] Pause and continue later; redo when the business changes
+- [ ] Database table created live (`npm run db:migrate`)
+- [ ] Prompt the owner to run orientation when a bot first goes live
+
 ## Stage 2: social inboxes
 
 - [x] One inbox for Instagram DMs, Facebook Messenger and WhatsApp

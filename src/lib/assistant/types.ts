@@ -1,3 +1,5 @@
+import type { UiAction } from "./ui-tools";
+
 /** Who the orb is talking to. */
 export type AssistantMode = "client" | "admin";
 
@@ -19,6 +21,8 @@ export type ToolResult = {
   data: unknown;
   /** What the user sees. */
   cards?: AssistantCard[];
+  /** Something to do on screen straight away, e.g. start a download. */
+  ui?: UiAction;
 };
 
 export type AssistantTool = {
@@ -28,6 +32,8 @@ export type AssistantTool = {
   parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
   /** "write" tools never run until the user confirms. */
   kind: "read" | "write";
+  /** Deletes or can't be undone: needs an explicit "confirm", not just "yeah". */
+  destructive?: boolean;
   run: (ctx: AssistantContext, args: Record<string, unknown>) => Promise<ToolResult>;
   /**
    * For write tools: check the arguments and say, in plain words, exactly
@@ -36,4 +42,4 @@ export type AssistantTool = {
   describe?: (ctx: AssistantContext, args: Record<string, unknown>) => Promise<string>;
 };
 
-export type AssistantPending = { token: string; summary: string };
+export type AssistantPending = { token: string; summary: string; destructive?: boolean };

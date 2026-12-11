@@ -4,12 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isVoxAdmin } from "@/lib/admin";
 import { requireSession } from "@/lib/auth/session-cookies";
-import { ingestSource } from "@/lib/rag";
 import { isDbEnabled } from "@/lib/db";
-import { addAuditEvent, getAdminBotRequest, getAgentById, getCompanyProfile, getWorkspaceSubscription, updateAgentBilling, updateBotRequest, updateBotRequestNumber, updateManagedBusinessSchedule, updateWhatsAppOnboarding, upsertAgent, upsertCompanyProfile, upsertPhoneNumber } from "@/lib/repository";
-import { plans } from "@/lib/pricing";
-import { requestPythonBuild } from "@/lib/python-bot";
-import type { Agent, BotRequestStatus } from "@/lib/types";
+import { addAuditEvent, getAdminBotRequest, getAgentById, getCompanyProfile, updateBotRequest, updateBotRequestNumber, updateManagedBusinessSchedule, updateWhatsAppOnboarding, upsertAgent, upsertCompanyProfile, upsertPhoneNumber } from "@/lib/repository";
+import { buildBotForRequest } from "@/lib/client-onboarding";
+import type { BotRequestStatus } from "@/lib/types";
 import { configureOwnedVoiceNumber, configureWhatsAppWebhook, getWhatsAppSender, purchaseVoiceNumber, releaseVoiceNumber, startWhatsAppSender, verifyWhatsAppSender } from "@/lib/twilio-admin";
 import { isValidBusinessSchedule, isValidTimezone } from "@/lib/business-schedule";
 
@@ -23,56 +21,7 @@ async function adminSession() {
 export async function buildRequestedBot(formData: FormData) {
   await adminSession();
   const id = String(formData.get("id") ?? "");
-  const request = await getAdminBotRequest(id);
-  if (!request) throw new Error("Bot request not found.");
-  const subscription = await getWorkspaceSubscription(request.workspaceId);
-  if (subscription.status !== "active") {
-    throw new Error("This client has not paid for a custom bot yet. Activate the subscription before building.");
-  }
-  await updateBotRequest({ id, status: "building", adminNotes: "Vox is generating the first bot configuration." });
-  try {
-    const built = await requestPythonBuild({
-      businessName: request.businessName,
-      industry: request.industry,
-      description: request.description,
-      services: request.services,
-      businessHours: request.businessHours,
-      languages: request.languages,
-      tone: request.tone,
-      escalation: request.escalation,
-    });
-    const agentId = request.agentId ?? `ag_${crypto.randomUUID()}`;
-    const agent: Agent = {
-      id: agentId,
-      name: built.name,
-      type: request.channels.includes("Phone calls") ? "voice" : "chat",
-      status: "draft",
-      language: request.languages,
-      voice: "Micheal — calm, professional",
-      personality: built.personality,
-      systemPrompt: built.systemPrompt,
-      greeting: built.greeting,
-      businessHours: request.businessHours,
-      escalation: request.escalation,
-      createdAt: new Date().toISOString(),
-    };
-    await upsertAgent(agent, request.workspaceId);
-    const selectedPlan = plans.find((plan) => plan.id === subscription.plan);
-    await updateAgentBilling({
-      agentId,
-      billingStatus: "paid",
-      priceCents: (selectedPlan?.price ?? 0) * 100,
-      paidThrough: subscription.dueAt,
-    });
-    if (isDbEnabled) {
-      await ingestSource({ workspaceId: request.workspaceId, name: `${request.businessName} onboarding`, type: "Manual Q&A", content: built.knowledge });
-    }
-    await updateBotRequest({ id, status: "testing", agentId, adminNotes: "First build complete. Vox is testing and refining the bot." });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The bot build failed.";
-    await updateBotRequest({ id, status: "changes_requested", adminNotes: `Build failed: ${message.slice(0, 500)}` });
-    throw error;
-  }
+  await buildBotForRequest(id);
   redirect(`/dashboard/admin/requests/${id}`);
 }
 

@@ -35,10 +35,11 @@ import { createBusinessDocument } from "@/lib/business-documents";
 import { formatMinorMoney } from "@/lib/currency";
 import type { Agent, BotBillingStatus, BotRequestStatus, BusinessDocumentType, SubscriptionStatus } from "@/lib/types";
 import type { AssistantContext, AssistantTool, ToolResult } from "./types";
+import { powerToolsFor } from "./power-tools";
 
 /* ---- Argument helpers --------------------------------------------------- */
 
-function text(args: Record<string, unknown>, key: string, opts: { required?: boolean; max?: number } = {}) {
+export function text(args: Record<string, unknown>, key: string, opts: { required?: boolean; max?: number } = {}) {
   const raw = args[key];
   const value = typeof raw === "string" ? raw.trim() : typeof raw === "number" ? String(raw) : "";
   if (opts.required && !value) throw new Error(`${key} is required.`);
@@ -46,14 +47,14 @@ function text(args: Record<string, unknown>, key: string, opts: { required?: boo
   return value || undefined;
 }
 
-function oneOf<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[], required = false) {
+export function oneOf<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[], required = false) {
   const value = text(args, key, { required });
   if (value === undefined) return undefined;
   if (!(allowed as readonly string[]).includes(value)) throw new Error(`${key} must be one of: ${allowed.join(", ")}.`);
   return value as T;
 }
 
-function int(args: Record<string, unknown>, key: string, fallback: number, min: number, max: number) {
+export function int(args: Record<string, unknown>, key: string, fallback: number, min: number, max: number) {
   const raw = args[key];
   const value = raw === undefined || raw === null || raw === "" ? fallback : Number(raw);
   if (!Number.isFinite(value)) throw new Error(`${key} must be a number.`);
@@ -116,7 +117,7 @@ const itemsTotal = (items: ReturnType<typeof lineItems>) =>
  * A client's tools always work on their own workspace, whatever the AI
  * asks for. The admin names the client with workspaceId.
  */
-async function scope(ctx: AssistantContext, args: Record<string, unknown>) {
+export async function scope(ctx: AssistantContext, args: Record<string, unknown>) {
   if (ctx.mode === "client") return ctx.workspaceId;
   const workspaceId = text(args, "workspaceId", { required: true, max: 100 })!;
   if (!(await workspaceExists(workspaceId))) throw new Error(`No client workspace ${workspaceId}. Use find_clients first.`);
@@ -726,6 +727,7 @@ const adminOnlyTools: AssistantTool[] = [
   {
     name: "set_user_status",
     kind: "write",
+    destructive: true,
     description: "Suspend or reactivate a client's team member (not the owner). Get userId from client_details.",
     parameters: {
       type: "object",
@@ -805,8 +807,8 @@ function forAdmin(tool: AssistantTool): AssistantTool {
 
 export function toolsFor(ctx: AssistantContext): AssistantTool[] {
   return ctx.mode === "admin"
-    ? [...adminOnlyTools, ...businessTools.map(forAdmin)]
-    : businessTools;
+    ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx)]
+    : [...businessTools, ...powerToolsFor(ctx)];
 }
 
 export type { ToolResult };

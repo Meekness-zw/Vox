@@ -352,7 +352,7 @@ class AssistantEndpointTests(unittest.TestCase):
         self.assertIsNone(response.json()["action"])
         sent = post.call_args.kwargs["json"]
         self.assertEqual(sent["tools"][0]["function"]["name"], "invoices")
-        self.assertEqual(sent["max_tokens"], 400)
+        self.assertEqual(sent["max_tokens"], 800)
 
     def test_returns_a_supplied_tool_call(self) -> None:
         response, _ = self.call({"content": None, "tool_calls": [
@@ -376,6 +376,63 @@ class AssistantEndpointTests(unittest.TestCase):
                 "system": "x", "messages": [{"role": "user", "content": "hi"}],
             })
         self.assertEqual(response.status_code, 503)
+
+
+class AssistantDepthAndSearchTests(unittest.TestCase):
+    def test_deep_turns_use_the_deep_model(self) -> None:
+        provider = Mock(status_code=200, text="")
+        provider.json.return_value = {"choices": [{"message": {"content": "Thought it through."}}]}
+        env = {
+            "OPENAI_API_KEY": "test-key", "AI_GATEWAY_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": "",
+            "VOX_ASSISTANT_MODEL": "fast-model", "VOX_ASSISTANT_DEEP_MODEL": "deep-model",
+        }
+        body = {"system": "x", "messages": [{"role": "user", "content": "hi"}]}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            TestClient(app).post("/v1/assistant", json=body)
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "fast-model")
+            TestClient(app).post("/v1/assistant", json={**body, "depth": "deep"})
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "deep-model")
+
+    def test_thinking_models_get_their_own_settings(self) -> None:
+        provider = Mock(status_code=200, text="")
+        provider.json.return_value = {"choices": [{"message": {"content": "Done."}}]}
+        env = {
+            "OPENAI_API_KEY": "test-key", "AI_GATEWAY_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": "",
+            "VOX_ASSISTANT_MODEL": "gpt-4.1", "VOX_ASSISTANT_DEEP_MODEL": "gpt-5.4",
+        }
+        body = {"system": "x", "messages": [{"role": "user", "content": "hi"}], "voice": True}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            TestClient(app).post("/v1/assistant", json={**body, "depth": "deep"})
+            sent = post.call_args.kwargs["json"]
+            self.assertNotIn("temperature", sent)
+            self.assertNotIn("max_tokens", sent)
+            self.assertEqual(sent["reasoning_effort"], "medium")
+            TestClient(app).post("/v1/assistant", json=body)
+            sent = post.call_args.kwargs["json"]
+            self.assertIn("temperature", sent)
+            self.assertEqual(sent["max_tokens"], 800)
+
+    def test_web_search_returns_an_answer_with_sources(self) -> None:
+        provider = Mock(status_code=200, text="")
+        provider.json.return_value = {"model": "gpt-5.4-mini", "output": [{"type": "message", "content": [{
+            "type": "output_text", "text": "Gold is up 2% this week.",
+            "annotations": [{"type": "url_citation", "url": "https://example.com/gold", "title": "Gold"}],
+        }]}]}
+        env = {"OPENAI_API_KEY": "test-key", "VOX_BOT_SERVICE_TOKEN": "", "VOX_SEARCH_MODEL": ""}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            response = TestClient(app).post("/v1/web-search", json={"query": "gold price this week"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["answer"], "Gold is up 2% this week.")
+        self.assertEqual(response.json()["sources"][0]["url"], "https://example.com/gold")
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["tools"][0]["type"], "web_search")
+        self.assertEqual(sent["reasoning"], {"effort": "low"})
 
 
 class FakeStream:

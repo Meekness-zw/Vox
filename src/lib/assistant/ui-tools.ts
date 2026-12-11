@@ -6,6 +6,7 @@ export type UiAction =
   | { kind: "view"; href: string; title: string }
   | { kind: "transcript"; show: boolean }
   | { kind: "close_view" }
+  | { kind: "download"; href: string; label: string }
   | { kind: "end" };
 
 type UiTool = {

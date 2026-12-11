@@ -299,6 +299,7 @@ export async function requestAssistantTurn(input: {
   messages: AssistantTurnMessage[];
   tools: AssistantToolSpec[];
   voice: boolean;
+  depth?: "fast" | "deep";
 }): Promise<{ reply: string; action?: { name: string; arguments: Record<string, unknown> } }> {
   let response: Response;
   try {
@@ -333,7 +334,7 @@ export type AssistantAction = { name: string; arguments: Record<string, unknown>
  * Falls back to the one-shot endpoint if the bot service is older.
  */
 export async function streamAssistantTurn(
-  input: { system: string; messages: AssistantTurnMessage[]; tools: AssistantToolSpec[]; voice: boolean },
+  input: { system: string; messages: AssistantTurnMessage[]; tools: AssistantToolSpec[]; voice: boolean; depth?: "fast" | "deep" },
   onText: (delta: string) => void,
 ): Promise<{ text: string; actions: AssistantAction[] }> {
   let response: Response;
@@ -386,6 +387,26 @@ export async function streamAssistantTurn(
   }
   handle(buffer + decoder.decode());
   return { text: text.trim(), actions };
+}
+
+/** A quick live web search: news, markets, an industry. */
+export async function requestWebSearch(query: string, context = ""): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl()}/v1/web-search`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ query: query.slice(0, 500), context: context.slice(0, 2000) }),
+      signal: AbortSignal.timeout(45_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new Error("Web search is unavailable right now.", { cause: error });
+  }
+  if (response.status === 404) throw new Error("Web search isn't switched on yet (the bot service needs updating).");
+  if (!response.ok) throw new Error("The web search didn't work just now.");
+  const result = (await response.json()) as { answer?: string; sources?: { title: string; url: string }[] };
+  return { answer: result.answer ?? "", sources: result.sources ?? [] };
 }
 
 /** MP3 speech from the bot service's ElevenLabs account. */
