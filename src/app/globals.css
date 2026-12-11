@@ -524,18 +524,8 @@ body {
     );
   }
 
-  /* Wobble: the button settles like a drop of water after the press. */
-  .liquid-glass.liquid-wobble,
-  .liquid-glass-dark.liquid-wobble,
-  .liquid-glass-lime.liquid-wobble {
-    animation: liquid-wobble 650ms cubic-bezier(0.3, 0.7, 0.4, 1);
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .liquid-pool { display: none; }
-    .liquid-glass.liquid-wobble,
-    .liquid-glass-dark.liquid-wobble,
-    .liquid-glass-lime.liquid-wobble { animation: none; }
   }
 }
 
@@ -543,15 +533,6 @@ body {
   0% { transform: translate(-50%, -50%) scale(0); opacity: 1; }
   70% { opacity: 0.85; }
   100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
-}
-
-@keyframes liquid-wobble {
-  0% { transform: scale(1, 1); }
-  20% { transform: scale(1.06, 0.92); }
-  40% { transform: scale(0.96, 1.05); }
-  60% { transform: scale(1.02, 0.98); }
-  80% { transform: scale(0.995, 1.005); }
-  100% { transform: scale(1, 1); }
 }
 
 /* Smooth scrolling to sections (anchor links like /#how-it-works). Sections
@@ -588,6 +569,13 @@ body {
 /* The dashboard AI: a clear drop of water. It refracts what is behind it,
    wobbles gently like liquid, and pulses with the voice while the AI talks
    (--level is set from the audio, 0 to 1). */
+:root {
+  /* The drop's look; each user can change these (see the orb's Customize). */
+  --drop-tint: #8fcfff;
+  --drop-accent: var(--signal);
+  --drop-shimmer: 1;
+  --drop-pace: 1;
+}
 @property --level {
   syntax: "<number>";
   inherits: true;
@@ -600,18 +588,18 @@ body {
   border-radius: 50%;
   background:
     radial-gradient(120% 90% at 50% 118%, rgb(255 255 255 / 0.32), transparent 48%),
-    radial-gradient(100% 100% at 50% 45%, rgb(170 215 255 / 0.03) 52%, rgb(150 205 255 / 0.2) 82%, rgb(255 255 255 / 0.55) 100%);
+    radial-gradient(100% 100% at 50% 45%, color-mix(in srgb, var(--drop-tint) 10%, transparent) 45%, color-mix(in srgb, var(--drop-tint) 38%, transparent) 82%, rgb(255 255 255 / 0.55) 100%);
   -webkit-backdrop-filter: blur(2.5px) saturate(185%) brightness(112%);
   backdrop-filter: blur(2.5px) saturate(185%) brightness(112%);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 0.55),
     inset 0 -12px 20px -8px rgb(255 255 255 / 0.5),
     inset 0 12px 24px -10px rgb(12 44 96 / 0.38),
-    inset 10px 0 18px -12px rgb(90 170 255 / 0.55),
-    inset -10px 0 18px -12px color-mix(in srgb, var(--signal) 45%, transparent),
+    inset 10px 0 18px -12px color-mix(in srgb, var(--drop-tint) 65%, transparent),
+    inset -10px 0 18px -12px color-mix(in srgb, var(--drop-accent) 45%, transparent),
     0 18px 34px -16px rgb(10 30 70 / 0.5);
   transform: scale(calc(1 + var(--level) * 0.14));
-  animation: drop-morph 8s ease-in-out infinite;
+  animation: drop-morph calc(8s * var(--drop-pace)) ease-in-out infinite;
   will-change: transform, border-radius;
 }
 /* Light moving through the water. */
@@ -621,11 +609,11 @@ body {
   inset: 10%;
   z-index: -1;
   border-radius: inherit;
-  background: conic-gradient(from 0deg, transparent, rgb(120 190 255 / 0.4), transparent 28%,
-    color-mix(in srgb, var(--signal) 32%, transparent), transparent 58%, rgb(190 230 255 / 0.35), transparent 82%);
+  background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--drop-tint) 45%, transparent), transparent 28%,
+    color-mix(in srgb, var(--drop-accent) 35%, transparent), transparent 58%, color-mix(in srgb, var(--drop-tint) 30%, white 10%), transparent 82%);
   filter: blur(9px);
-  opacity: calc(0.3 + var(--level) * 0.9);
-  animation: liquid-spin 10s linear infinite;
+  opacity: calc((0.3 + var(--level) * 0.9) * var(--drop-shimmer));
+  animation: liquid-spin calc(10s * var(--drop-pace)) linear infinite;
 }
 /* The shine on the surface. */
 .water-drop::after {
@@ -639,11 +627,11 @@ body {
     radial-gradient(7% 5% at 69% 29%, rgb(255 255 255 / 0.85), transparent),
     radial-gradient(42% 13% at 54% 87%, rgb(255 255 255 / 0.55), transparent 100%);
 }
-.water-drop[data-state="thinking"] { animation-duration: 3.2s; }
-.water-drop[data-state="thinking"]::before { animation-duration: 3s; }
-.water-drop[data-state="speaking"] { animation-duration: 1.7s; }
-.water-drop[data-state="speaking"]::before { animation-duration: 2.2s; }
-.water-drop[data-state="listening"] { animation-duration: 4.5s; }
+.water-drop[data-state="thinking"] { animation-duration: calc(3.2s * var(--drop-pace)); }
+.water-drop[data-state="thinking"]::before { animation-duration: calc(3s * var(--drop-pace)); }
+.water-drop[data-state="speaking"] { animation-duration: calc(1.7s * var(--drop-pace)); }
+.water-drop[data-state="speaking"]::before { animation-duration: calc(2.2s * var(--drop-pace)); }
+.water-drop[data-state="listening"] { animation-duration: calc(4.5s * var(--drop-pace)); }
 @keyframes liquid-spin { to { transform: rotate(360deg); } }
 @keyframes drop-morph {
   0%, 100% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
@@ -660,7 +648,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1px solid rgb(190 225 255 / 0.55);
+  border: 1px solid color-mix(in srgb, var(--drop-tint) 55%, white);
   animation: drop-ripple 2.4s ease-out infinite;
   pointer-events: none;
 }

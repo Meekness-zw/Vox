@@ -6,8 +6,8 @@ const LIQUID = ".liquid-glass, .liquid-glass-dark, .liquid-glass-lime";
 
 /**
  * Water on the liquid glass buttons: pressing one drops a ripple where the
- * finger or pointer landed (from the centre for keyboard presses) and the
- * button wobbles like a drop of water settling. One listener for the whole
+ * finger or pointer landed (from the centre for keyboard presses). The
+ * button itself keeps its shape. One listener for the whole
  * document, so every liquid button gets it without any wiring. The CSS skips
  * the animation entirely when the visitor prefers reduced motion.
  */
@@ -38,9 +38,6 @@ export function LiquidRipple() {
         drop.addEventListener("animationend", () => drop.remove(), { once: true });
         pool.appendChild(drop);
       }
-      el.classList.remove("liquid-wobble");
-      void el.offsetWidth; // restart the wobble if pressed again mid-animation
-      el.classList.add("liquid-wobble");
     }
 
     function onPointerDown(e: PointerEvent) {
@@ -55,17 +52,12 @@ export function LiquidRipple() {
       const r = el.getBoundingClientRect();
       splash(el, r.left + r.width / 2, r.top + r.height / 2);
     }
-    function onAnimationEnd(e: AnimationEvent) {
-      if (e.animationName === "liquid-wobble") (e.target as HTMLElement).classList.remove("liquid-wobble");
-    }
 
     document.addEventListener("pointerdown", onPointerDown, { passive: true });
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("animationend", onAnimationEnd);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("animationend", onAnimationEnd);
     };
   }, []);
 

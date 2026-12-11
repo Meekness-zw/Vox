@@ -37,7 +37,6 @@ export class LiveVoice {
       model_id: session.model,
       output_format: `pcm_${SAMPLE_RATE}`,
       single_use_token: session.token,
-      auto_mode: "true",
       inactivity_timeout: "60",
     });
     this.ws = new WebSocket(
@@ -46,7 +45,8 @@ export class LiveVoice {
     this.ws.onopen = () => {
       this.ws.send(JSON.stringify({
         text: " ",
-        voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: 1.04 },
+        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: 1.02 },
+        generation_config: { chunk_length_schedule: [120, 160, 250, 290] },
       }));
       for (const message of this.outbox) this.ws.send(message);
       this.outbox = [];
@@ -59,14 +59,28 @@ export class LiveVoice {
     };
   }
 
-  /** Words as the AI writes them. Sent a whole word at a time. */
+  /**
+   * Words as the AI writes them. Voiced a whole sentence at a time, so each
+   * sentence comes out in one natural breath instead of word by word.
+   */
   write(delta: string) {
     this.unsent += delta;
-    const cut = Math.max(this.unsent.lastIndexOf(" "), this.unsent.lastIndexOf("\n"));
+    let cut = -1;
+    for (const match of this.unsent.matchAll(/[.!?…]["')\]]*\s|\n/g)) cut = match.index + match[0].length;
+    // A long run without a full stop is voiced at a natural pause instead.
+    if (cut < 0 && this.unsent.length > 140) {
+      const pause = Math.max(this.unsent.lastIndexOf(", "), this.unsent.lastIndexOf("; "), this.unsent.lastIndexOf(": "));
+      if (pause > 40) cut = pause + 2;
+    }
     if (cut < 0) return;
-    const ready = clean(this.unsent.slice(0, cut + 1));
-    this.unsent = this.unsent.slice(cut + 1);
-    if (ready.trim()) this.post({ text: ready.endsWith(" ") ? ready : `${ready} ` });
+    const ready = clean(this.unsent.slice(0, cut)).trim();
+    this.unsent = this.unsent.slice(cut);
+    if (ready) this.post({ text: `${ready} `, flush: true });
+  }
+
+  /** Something already complete, such as a greeting. */
+  say(text: string) {
+    this.write(text.endsWith(" ") ? text : `${text} `);
   }
 
   /** The AI has finished: say whatever is left, then close. */
@@ -149,7 +163,8 @@ export class LiveVoice {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.out);
-    const startAt = Math.max(this.ctx.currentTime + 0.04, this.nextAt);
+    const lead = this.started ? 0.02 : 0.12;
+    const startAt = Math.max(this.ctx.currentTime + lead, this.nextAt);
     source.start(startAt);
     this.nextAt = startAt + buffer.duration;
     if (!this.started) { this.started = true; this.on.start(); }

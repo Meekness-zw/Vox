@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, FileText, Loader2, MessageSquareText, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Check, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import type { UiAction } from "@/lib/assistant/ui-tools";
+import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle } from "./drop-style";
 import { cn } from "@/lib/utils";
 
 type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[] };
@@ -62,6 +63,21 @@ async function fetchVoiceSession(): Promise<VoiceSession | "unavailable" | null>
   }
 }
 
+const pick = (lines: string[]) => lines[Math.floor(Math.random() * lines.length)];
+
+function greeting(firstName: string) {
+  const name = firstName || "there";
+  const hour = new Date().getHours();
+  const part = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  return pick([
+    `Hey ${name}, good ${part}. What are we working on today?`,
+    `Hi ${name}. What can I do for you today?`,
+    `Good ${part}, ${name}. How do you want to tackle today?`,
+    `Hey ${name}. What's on your mind?`,
+  ]);
+}
+const BACK = ["I'm here. Go ahead.", "I'm back. What's next?", "Yes, I'm listening."];
+
 /** How long a pause means they have finished talking. */
 const END_OF_TURN_MS = 800;
 
@@ -97,6 +113,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const [open, setOpen] = useState(false);
   /** The written transcript only shows when they ask for it. */
   const [transcript, setTranscript] = useState(false);
+  /** The drop's look, chosen by the user. */
+  const [dropStyle, setDropStyle] = useDropStyle();
+  const [customizing, setCustomizing] = useState(false);
   /** A document the AI has put on screen. */
   const [viewer, setViewer] = useState<{ href: string; title: string } | null>(null);
   const [status, setStatus] = useState<Status>("idle");
@@ -298,12 +317,6 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     afterSpeech(gen);
   }, [afterSpeech]);
 
-  const speak = useCallback((text: string) => {
-    const gen = generation.current;
-    enqueueSpeech(gen, text);
-    finishSpeech(gen);
-  }, [enqueueSpeech, finishSpeech]);
-
   /** Hand out the token fetched earlier and start fetching the next one. */
   const takeVoiceSession = useCallback(async (): Promise<VoiceSession | null> => {
     if (!liveAvailable.current) return null;
@@ -318,6 +331,39 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     }
     return session;
   }, []);
+
+  /** Say something complete (a greeting, a short reply) in the live voice. */
+  const speak = useCallback((text: string) => {
+    const gen = generation.current;
+    if (!voiceRef.current) { setStatus("idle"); return; }
+    const clips = () => { enqueueSpeech(gen, text); finishSpeech(gen); };
+    void takeVoiceSession().then((session) => {
+      if (gen !== generation.current) return;
+      const ctx = audioCtx.current;
+      const out = analyser.current;
+      if (!session || !ctx || !out) return clips();
+      void ctx.resume();
+      const voice = new LiveVoice(ctx, out, session, {
+        start: () => { if (gen === generation.current) setStatus("speaking"); },
+        fail: () => { if (live.current === voice) live.current = null; clips(); },
+      });
+      live.current = voice;
+      voice.say(text);
+      voice.end();
+      void voice.done.then(() => {
+        if (gen !== generation.current || live.current !== voice) return;
+        live.current = null;
+        listen();
+      });
+    });
+  }, [enqueueSpeech, finishSpeech, listen, takeVoiceSession]);
+
+  /** Fetch a voice token ahead of time (on hover), so the greeting is instant. */
+  function prefetchVoice() {
+    if (liveAvailable.current && !voiceSession.current) {
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+    }
+  }
 
   /** Must run inside a click so the browser lets the AI's voice play. */
   function ensureAudio() {
@@ -544,15 +590,25 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   };
   closeRef.current = () => closeOrb();
 
+  /** Straight into the conversation: a greeting, no briefing, no waiting. */
+  function greet(again: boolean) {
+    generation.current += 1;
+    stopVoices();
+    const text = again ? pick(BACK) : greeting(firstName);
+    addTurn({ role: "ai", text });
+    speak(text);
+    // Load what the first question needs while the greeting plays.
+    void fetch("/api/assistant", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ warm: true }),
+    }).catch(() => undefined);
+  }
+
   function openOrb() {
     setOpen(true);
     ensureAudio();
-    if (!turnsRef.current.length) {
-      generation.current += 1;
-      void call({ opening: true, messages: [] });
-    } else {
-      listen();
-    }
+    greet(turnsRef.current.length > 0);
   }
 
   function closeOrb() {
@@ -563,6 +619,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     setOpen(false);
     setTranscript(false);
     setViewer(null);
+    setCustomizing(false);
   }
 
   function restart() {
@@ -573,7 +630,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     setPending(null);
     pendingRef.current = null;
     setError("");
-    void call({ opening: true, messages: [] });
+    greet(false);
   }
 
   function toggleVoice() {
@@ -646,7 +703,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (viewer) setViewer(null);
+      if (customizing) setCustomizing(false);
+      else if (viewer) setViewer(null);
       else if (transcript) setTranscript(false);
       else closeOrb();
     };
@@ -682,6 +740,15 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
+  const [floatSize, talkSize] = dropSizes(dropStyle);
+  const vars = dropVars(dropStyle);
+  const glow = dropGlow(dropStyle);
+  const left = dropStyle.side === "left";
+  const corner = left ? "left-4 lg:left-6" : "right-4 lg:right-6";
+  const customizer = customizing && (
+    <DropCustomizer style={dropStyle} onChange={setDropStyle} onClose={() => setCustomizing(false)} />
+  );
+
   return (
     <>
       {/* The orb */}
@@ -689,23 +756,31 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         <button
           type="button"
           onClick={openOrb}
+          onPointerEnter={prefetchVoice}
+          onFocus={prefetchVoice}
           aria-label={`Talk to ${title.toLowerCase()}`}
           title={`Talk to ${title.toLowerCase()}`}
-          className="group fixed bottom-[5.5rem] right-4 z-50 flex items-center gap-3 lg:bottom-6 lg:right-6"
+          style={vars}
+          className={cn("group fixed bottom-[5.5rem] z-50 flex items-center gap-3 lg:bottom-6", corner, left && "flex-row-reverse")}
         >
           <span className="pointer-events-none hidden rounded-full bg-ink/85 px-3 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:block">
             {mode === "admin" ? "Ask the operations AI" : `Hi ${firstName || "there"}, talk to me`}
           </span>
-          <span className="relative flex size-16 items-center justify-center transition-transform duration-300 group-hover:scale-110 group-focus-visible:scale-110" aria-hidden="true">
+          <span
+            className="relative flex items-center justify-center transition-transform duration-300 group-hover:scale-110 group-focus-visible:scale-110"
+            style={{ width: floatSize + 8, height: floatSize + 8, ...glow }}
+            aria-hidden="true"
+          >
             <span className="drop-ripple" />
-            <span className="water-drop size-14" data-state="idle" />
+            <span className="water-drop" style={{ width: floatSize, height: floatSize }} data-state="idle" />
           </span>
         </button>
       )}
 
       {/* Talking: just the drop, no chat screen */}
       {open && !transcript && (
-        <div role="dialog" aria-label={title} className="fixed bottom-[5.5rem] right-4 z-50 flex flex-col items-end gap-2 lg:bottom-6 lg:right-6">
+        <div role="dialog" aria-label={title} style={vars} className={cn("fixed bottom-[5.5rem] z-50 flex flex-col gap-2 lg:bottom-6", corner, left ? "items-start" : "items-end")}>
+          {customizer}
           {pending && (
             <div className="glass-dark flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-white shadow-xl">
               <span className="text-xs text-white/80">Say yes, or</span>
@@ -717,8 +792,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
               </button>
             </div>
           )}
-          <div className="flex items-center gap-3">
-            <div className="flex flex-col items-end gap-2">
+          <div className={cn("flex items-center gap-3", left && "flex-row-reverse")}>
+            <div className={cn("flex flex-col gap-2", left ? "items-start" : "items-end")}>
               <p
                 role="status"
                 aria-live="polite"
@@ -745,6 +820,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                 >
                   {handsFree && muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
                 </button>
+                <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                  <Palette className="size-4" />
+                </button>
                 <button type="button" onClick={() => setTranscript(true)} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
                   <MessageSquareText className="size-4" />
                 </button>
@@ -758,7 +836,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
               onClick={dropPressed}
               disabled={status === "thinking"}
               aria-label={status === "speaking" ? "Interrupt" : "Talk"}
-              className="relative flex size-28 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+              style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
               {status !== "idle" && (
                 <>
@@ -766,7 +845,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                   <span className="drop-ripple [animation-delay:1.2s]" />
                 </>
               )}
-              <span ref={drop} className="water-drop size-24" data-state={status === "recording" ? "listening" : status} />
+              <span ref={drop} className="water-drop" style={{ width: talkSize, height: talkSize }} data-state={status === "recording" ? "listening" : status} />
             </button>
           </div>
         </div>
@@ -777,8 +856,13 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         <section
           role="dialog"
           aria-label={title}
-          className="glass-dark fixed inset-2 z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-white shadow-2xl sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[min(42rem,calc(100vh-3rem))] sm:w-[26rem]"
+          style={vars}
+          className={cn(
+            "glass-dark fixed inset-2 z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-white shadow-2xl sm:inset-auto sm:bottom-6 sm:h-[min(42rem,calc(100vh-3rem))] sm:w-[26rem]",
+            left ? "sm:left-6" : "sm:right-6"
+          )}
         >
+          {customizer && <div className="absolute right-3 top-14 z-10">{customizer}</div>}
           <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{title}</p>
@@ -786,6 +870,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                 {mode === "admin" ? "All clients · tasks need your OK" : "Your business · tasks need your OK"}
               </p>
             </div>
+            <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+              <Palette className="size-4" />
+            </button>
             <button type="button" onClick={() => setTranscript(false)} title="Hide the conversation" aria-label="Hide the conversation" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
               <Minimize2 className="size-4" />
             </button>
@@ -808,7 +895,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
               disabled={status === "thinking"}
               aria-label={status === "speaking" ? "Interrupt" : "Talk"}
               title={status === "speaking" ? "Tap to cut in" : "Tap to talk"}
-              className="relative flex size-28 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+              style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
               {(status === "listening" || status === "speaking" || status === "recording") && (
                 <>
@@ -818,7 +906,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
               )}
               <span
                 ref={drop}
-                className="water-drop size-24"
+                className="water-drop"
+                style={{ width: talkSize, height: talkSize }}
                 data-state={status === "recording" ? "listening" : status === "idle" ? "idle" : status}
               />
             </button>

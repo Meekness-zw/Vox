@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth/session-cookies";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
 import { assistantContextFor } from "@/lib/assistant/access";
-import { assistantTurn, confirmAssistantTask, type AssistantEvent } from "@/lib/assistant/engine";
+import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent } from "@/lib/assistant/engine";
 import { after } from "next/server";
 import { learnStyle, shouldLearn } from "@/lib/assistant/style";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "Let's slow down a little. Try again in a minute." }, { status: 429 });
   }
 
-  let body: { messages?: unknown; opening?: unknown; voice?: unknown; confirm?: unknown };
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -36,6 +36,10 @@ export async function POST(req: Request) {
   }
   const messages = (Array.isArray(body.messages) ? body.messages : []) as AssistantTurnMessage[];
   const voice = body.voice === true;
+  if (body.warm === true) {
+    await warmAssistant(ctx).catch(() => undefined);
+    return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+  }
 
   // Learn how this person likes to talk, after the reply has gone out.
   const said = messages.filter(
@@ -58,7 +62,7 @@ export async function POST(req: Request) {
         if (typeof body.confirm === "string" && body.confirm) {
           await confirmAssistantTask({ ctx, token: body.confirm, messages, voice, emit });
         } else {
-          await assistantTurn({ ctx, messages, opening: body.opening === true, voice, emit });
+          await assistantTurn({ ctx, messages, voice, emit });
         }
         emit({ type: "done" });
       } catch (error) {

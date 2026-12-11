@@ -93,24 +93,13 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
   ].filter(Boolean).join("\n\n");
 }
 
-const OPENING =
-  "(I've just opened the assistant.) Greet me by first name, briefly and naturally, then tell me in a few " +
-  "sentences what's been going on: what matters most right now and anything that needs my attention. The " +
-  "latest records are above; don't look up more. Don't ask me what I'd like to do or offer options.";
-
 /**
- * The records the opening briefing needs, fetched together before the AI is
- * asked anything, so the greeting takes one model call instead of several.
+ * Called when the orb opens, while the greeting plays: loads what the first
+ * real question needs, so it is answered without a cold start.
  */
-const BRIEFING: Record<AssistantContext["mode"], Array<[string, Record<string, unknown>]>> = {
-  client: [
-    ["conversations", { status: "needs_human", limit: 8 }],
-    ["conversations", { sinceDays: 2, limit: 8 }],
-    ["appointments", {}],
-    ["cashbook", { limit: 8 }],
-  ],
-  admin: [["platform_overview", {}]],
-};
+export async function warmAssistant(ctx: AssistantContext) {
+  await systemPrompt(ctx, true);
+}
 
 function toolResultMessage(name: string, payload: unknown): AssistantTurnMessage {
   let json = JSON.stringify(payload);
@@ -177,7 +166,6 @@ const lookupLabel = (names: string[]) =>
 export async function assistantTurn(input: {
   ctx: AssistantContext;
   messages: AssistantTurnMessage[];
-  opening?: boolean;
   voice: boolean;
   emit: Emit;
 }): Promise<void> {
@@ -187,19 +175,7 @@ export async function assistantTurn(input: {
   const specs = [...tools, ...uiTools].map(({ name, description, parameters }) => ({ name, description, parameters }));
   const working = cleanHistory(input.messages);
 
-  const briefing = input.opening
-    ? Promise.all(BRIEFING[ctx.mode].map(async ([name, args]) => {
-        const tool = tools.find((t) => t.name === name)!;
-        return { name, output: await runTool(tool, ctx, args) };
-      }))
-    : Promise.resolve([]);
-  const [system, records] = await Promise.all([systemPrompt(ctx, voice), briefing]);
-  if (input.opening) {
-    const cards = records.flatMap((r) => r.output.cards ?? []).slice(0, 6);
-    if (cards.length) emit({ type: "cards", cards });
-    if (records.length) working.push(...records.map((r) => toolResultMessage(r.name, r.output.data)));
-    working.push({ role: "user", content: OPENING });
-  }
+  const system = await systemPrompt(ctx, voice);
   if (!working.length || working[working.length - 1].role !== "user") throw new Error("Say something to your AI first.");
 
   const written = { any: false };
