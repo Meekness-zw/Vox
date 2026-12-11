@@ -1,0 +1,125 @@
+import type { AssistantContext } from "./types";
+
+/** Something the orb does on screen for the user. */
+export type UiAction =
+  | { kind: "navigate"; href: string }
+  | { kind: "view"; href: string; title: string }
+  | { kind: "transcript"; show: boolean }
+  | { kind: "close_view" }
+  | { kind: "end" };
+
+type UiTool = {
+  name: string;
+  description: string;
+  parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  /** Returns what to do on screen and a few words to say, or an error for the AI. */
+  run: (args: Record<string, unknown>) => { action: UiAction; ack: string } | { error: string };
+};
+
+const CLIENT_PAGES: Record<string, { href: string; label: string }> = {
+  home: { href: "/dashboard", label: "your overview" },
+  conversations: { href: "/dashboard/conversations", label: "your conversations" },
+  appointments: { href: "/dashboard/appointments", label: "your appointments" },
+  invoices: { href: "/dashboard/invoices", label: "your invoices" },
+  documents: { href: "/dashboard/documents", label: "your documents" },
+  books: { href: "/dashboard/business", label: "your books" },
+  growth_studio: { href: "/dashboard/strategy", label: "the Growth Studio" },
+  meeting_room: { href: "/dashboard/meeting", label: "the meeting room" },
+  knowledge: { href: "/dashboard/knowledge", label: "your knowledge base" },
+  bots: { href: "/dashboard/agents", label: "your bots" },
+  sms: { href: "/dashboard/sms", label: "your text messages" },
+  billing: { href: "/dashboard/billing", label: "billing" },
+  settings: { href: "/dashboard/settings", label: "settings" },
+};
+const ADMIN_PAGES: Record<string, { href: string; label: string }> = {
+  clients: { href: "/dashboard/admin/clients", label: "the clients" },
+  bot_requests: { href: "/dashboard/admin/requests", label: "the bot requests" },
+  all_bots: { href: "/dashboard/admin/bots", label: "all the bots" },
+  operations: { href: "/dashboard/admin/operations", label: "operations" },
+};
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const str = (args: Record<string, unknown>, key: string) =>
+  typeof args[key] === "string" ? (args[key] as string).trim() : "";
+
+export function uiToolsFor(ctx: AssistantContext): UiTool[] {
+  const pages = ctx.mode === "admin" ? { ...CLIENT_PAGES, ...ADMIN_PAGES } : CLIENT_PAGES;
+  const tools: UiTool[] = [
+    {
+      name: "open_page",
+      description:
+        "Take the user to a page of their dashboard. Use whenever they ask to open, show, go to or pull up a section " +
+        "(\"show me my invoices\", \"take me to bookings\"). For one customer conversation, pass conversationId.",
+      parameters: {
+        type: "object",
+        properties: {
+          page: { type: "string", enum: Object.keys(pages) },
+          conversationId: { type: "string", description: "Opens this conversation (page must be conversations)" },
+        },
+        required: ["page"],
+      },
+      run(args) {
+        const page = pages[str(args, "page")];
+        if (!page) return { error: "Unknown page." };
+        const conversationId = str(args, "conversationId");
+        if (conversationId && ID.test(conversationId)) {
+          return {
+            action: { kind: "navigate", href: `/dashboard/conversations?conversation=${encodeURIComponent(conversationId)}` },
+            ack: "Here's that conversation.",
+          };
+        }
+        return { action: { kind: "navigate", href: page.href }, ack: `Here's ${page.label}.` };
+      },
+    },
+    {
+      name: "show_transcript",
+      description:
+        "Show or hide the written transcript of this conversation, with any records pulled up. Use when they ask to " +
+        "see the chat, what you've discussed, or to hide it.",
+      parameters: { type: "object", properties: { show: { type: "boolean" } }, required: ["show"] },
+      run(args) {
+        const show = args.show !== false;
+        return { action: { kind: "transcript", show }, ack: show ? "Here's what we've covered." : "Okay." };
+      },
+    },
+    {
+      name: "close_view",
+      description: "Close a document you have shown them on screen.",
+      parameters: { type: "object", properties: {} },
+      run: () => ({ action: { kind: "close_view" }, ack: "Closed." }),
+    },
+    {
+      name: "end_conversation",
+      description: "End this conversation when they say goodbye, that's all, or ask you to stop or go away.",
+      parameters: { type: "object", properties: {} },
+      run: () => ({ action: { kind: "end" }, ack: "Talk soon." }),
+    },
+  ];
+  // Admins see clients' records through the admin pages instead.
+  if (ctx.mode === "client") {
+    tools.push({
+      name: "show_document",
+      description:
+        "Put one invoice or business document up on screen for them to read. Look it up first to get its id.",
+      parameters: {
+        type: "object",
+        properties: { type: { type: "string", enum: ["invoice", "document"] }, id: { type: "string" } },
+        required: ["type", "id"],
+      },
+      run(args) {
+        const id = str(args, "id");
+        if (!ID.test(id)) return { error: "That id doesn't look right; look the record up first." };
+        const invoice = str(args, "type") === "invoice";
+        return {
+          action: {
+            kind: "view",
+            href: invoice ? `/api/invoices/${id}/pdf` : `/api/documents/${id}/pdf`,
+            title: invoice ? "Invoice" : "Document",
+          },
+          ack: "Here it is.",
+        };
+      },
+    });
+  }
+  return tools;
+}

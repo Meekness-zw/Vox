@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, FileText, Loader2, Mic, MicOff, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Check, FileText, Loader2, MessageSquareText, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
+import type { UiAction } from "@/lib/assistant/ui-tools";
 import { cn } from "@/lib/utils";
 
 type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[] };
@@ -91,7 +93,12 @@ const LABEL: Record<Status, string> = {
  */
 export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstName: string }) {
   const handsFree = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  /** The written transcript only shows when they ask for it. */
+  const [transcript, setTranscript] = useState(false);
+  /** A document the AI has put on screen. */
+  const [viewer, setViewer] = useState<{ href: string; title: string } | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<AssistantPending | null>(null);
@@ -125,6 +132,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const liveAvailable = useRef(true);
   const drop = useRef<HTMLSpanElement>(null);
   const statusRef = useRef<Status>("idle");
+  /** Set when they say goodbye: close once the AI has finished speaking. */
+  const ending = useRef(false);
+  const uiRef = useRef<(action: UiAction) => void>(() => {});
+  const closeRef = useRef<() => void>(() => {});
   /** Whether the neural voice is available; falls back to the browser's. */
   const neural = useRef(true);
   /** Clips waiting to be spoken, for the current turn only. */
@@ -165,6 +176,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
 
   const listen = useCallback(() => {
     const gen = generation.current;
+    if (ending.current) { ending.current = false; closeRef.current(); return; }
     if (!voiceRef.current || mutedRef.current) { setStatus("idle"); return; }
     const Ctor = recognitionCtor();
     if (!Ctor) { setStatus("idle"); return; }
@@ -415,7 +427,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       ended = true;
       if (voiceMode === "live") live.current?.end();
       else if (voiceMode === "clips") { speakReady(true); finishSpeech(gen); }
-      else if (voiceMode === "none") setStatus("idle");
+      else if (voiceMode === "none") { setStatus("idle"); if (ending.current) listen(); }
     };
 
     try {
@@ -435,7 +447,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       let failure = "";
       const handle = (line: string) => {
         if (!line.trim() || gen !== generation.current) return;
-        let event: { type: string; delta?: string; label?: string; cards?: AssistantCard[]; pending?: AssistantPending; message?: string };
+        let event: { type: string; delta?: string; label?: string; cards?: AssistantCard[]; pending?: AssistantPending; message?: string; action?: UiAction };
         try { event = JSON.parse(line); } catch { return; }
         if (event.type === "text" && event.delta) {
           text += event.delta;
@@ -448,6 +460,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         } else if (event.type === "cards" && event.cards?.length) {
           cards = [...cards, ...event.cards].slice(-8);
           updateTurn(id, { cards });
+        } else if (event.type === "ui" && event.action) {
+          uiRef.current(event.action);
         } else if (event.type === "pending" && event.pending) {
           setPending(event.pending);
           pendingRef.current = event.pending;
@@ -520,6 +534,16 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   }, [call, cancelTask, confirmTask, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
+  // The AI operating the dashboard.
+  uiRef.current = (action: UiAction) => {
+    if (action.kind === "navigate") { setViewer(null); router.push(action.href); }
+    else if (action.kind === "view") setViewer({ href: action.href, title: action.title });
+    else if (action.kind === "transcript") setTranscript(action.show);
+    else if (action.kind === "close_view") setViewer(null);
+    else if (action.kind === "end") ending.current = true;
+  };
+  closeRef.current = () => closeOrb();
+
   function openOrb() {
     setOpen(true);
     ensureAudio();
@@ -533,9 +557,12 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
 
   function closeOrb() {
     generation.current += 1;
+    ending.current = false;
     stopVoices();
     setStatus("idle");
     setOpen(false);
+    setTranscript(false);
+    setViewer(null);
   }
 
   function restart() {
@@ -617,7 +644,12 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeOrb(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (viewer) setViewer(null);
+      else if (transcript) setTranscript(false);
+      else closeOrb();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
@@ -671,8 +703,77 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         </button>
       )}
 
-      {/* The conversation */}
-      {open && (
+      {/* Talking: just the drop, no chat screen */}
+      {open && !transcript && (
+        <div role="dialog" aria-label={title} className="fixed bottom-[5.5rem] right-4 z-50 flex flex-col items-end gap-2 lg:bottom-6 lg:right-6">
+          {pending && (
+            <div className="glass-dark flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-white shadow-xl">
+              <span className="text-xs text-white/80">Say yes, or</span>
+              <button type="button" onClick={confirmTask} className="liquid-glass-lime inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold">
+                <Check className="size-3.5" /> Confirm
+              </button>
+              <button type="button" onClick={cancelTask} className="inline-flex h-8 items-center rounded-full bg-white/10 px-3 text-xs font-medium hover:bg-white/15">
+                Cancel
+              </button>
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <div className="flex flex-col items-end gap-2">
+              <p
+                role="status"
+                aria-live="polite"
+                className={cn(
+                  "glass-dark rounded-full px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] shadow-lg",
+                  error ? "text-red-300" : "text-white/75"
+                )}
+              >
+                {error
+                  ? error
+                  : status === "thinking"
+                    ? <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
+                    : status === "speaking" ? "Tap to cut in"
+                    : status === "idle" && handsFree && muted ? "Muted"
+                    : LABEL[status]}
+              </p>
+              <div className="glass-dark flex items-center gap-0.5 rounded-full p-1 text-white shadow-lg">
+                <button
+                  type="button"
+                  onClick={micPressed}
+                  aria-pressed={handsFree ? !muted : status === "recording"}
+                  title={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"}
+                  className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white"
+                >
+                  {handsFree && muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+                </button>
+                <button type="button" onClick={() => setTranscript(true)} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                  <MessageSquareText className="size-4" />
+                </button>
+                <button type="button" onClick={closeOrb} title="End" aria-label="End the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dropPressed}
+              disabled={status === "thinking"}
+              aria-label={status === "speaking" ? "Interrupt" : "Talk"}
+              className="relative flex size-28 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+            >
+              {status !== "idle" && (
+                <>
+                  <span className="drop-ripple" />
+                  <span className="drop-ripple [animation-delay:1.2s]" />
+                </>
+              )}
+              <span ref={drop} className="water-drop size-24" data-state={status === "recording" ? "listening" : status} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* The transcript, when they ask for it */}
+      {open && transcript && (
         <section
           role="dialog"
           aria-label={title}
@@ -685,6 +786,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                 {mode === "admin" ? "All clients · tasks need your OK" : "Your business · tasks need your OK"}
               </p>
             </div>
+            <button type="button" onClick={() => setTranscript(false)} title="Hide the conversation" aria-label="Hide the conversation" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+              <Minimize2 className="size-4" />
+            </button>
             <button type="button" onClick={toggleVoice} aria-pressed={voiceOn} title={voiceOn ? "Voice on: replies are spoken" : "Voice off: text only"} className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
               {voiceOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
             </button>
@@ -800,6 +904,24 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
             </button>
           </form>
         </section>
+      )}
+
+      {/* A document the AI put on screen */}
+      {open && viewer && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={() => setViewer(null)}>
+          <div className="flex h-[min(52rem,calc(100vh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b px-4 py-2.5">
+              <p className="text-sm font-semibold text-ink">{viewer.title}</p>
+              <div className="flex items-center gap-1">
+                <a href={viewer.href} target="_blank" rel="noreferrer" className="rounded-full px-3 py-1.5 text-xs font-medium text-ink/70 hover:bg-black/5">Open in new tab</a>
+                <button type="button" onClick={() => setViewer(null)} aria-label="Close" className="rounded-full p-2 text-ink/60 hover:bg-black/5">
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+            <iframe src={viewer.href} title={viewer.title} className="flex-1" />
+          </div>
+        </div>
       )}
     </>
   );

@@ -125,7 +125,7 @@ async function scope(ctx: AssistantContext, args: Record<string, unknown>) {
 
 /** Where a pulled-up record opens. Admins land on the client's admin page. */
 function link(ctx: AssistantContext, workspaceId: string, clientHref: string) {
-  return ctx.mode === "admin" ? `/dashboard/admin/clients/${workspaceId}` : clientHref;
+  return ctx.mode === "admin" ? "/dashboard/admin/clients" : clientHref;
 }
 
 async function firstActiveAgent(workspaceId: string): Promise<Agent> {
@@ -598,7 +598,7 @@ const adminOnlyTools: AssistantTool[] = [
           workspaceId: c.workspaceId, business: c.workspaceName, owner: c.ownerName, email: c.ownerEmail,
           plan: c.plan, status: c.subscriptionStatus, dueAt: c.subscriptionDueAt, users: c.users, bots: c.bots, joined: c.createdAt.slice(0, 10),
         })),
-        cards: rows.slice(0, 6).map((c) => ({ title: c.workspaceName, subtitle: `${c.plan} · ${c.subscriptionStatus} · ${c.ownerEmail}`, href: `/dashboard/admin/clients/${c.workspaceId}` })),
+        cards: rows.slice(0, 6).map((c) => ({ title: c.workspaceName, subtitle: `${c.plan} · ${c.subscriptionStatus} · ${c.ownerEmail}`, href: "/dashboard/admin/clients" })),
       };
     },
   },
@@ -623,7 +623,7 @@ const adminOnlyTools: AssistantTool[] = [
           botRequests: requests.map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt })),
           industry: profile?.industry, description: clip(profile?.description, 300),
         },
-        cards: [{ title: name, subtitle: `${subscription.plan} · ${subscription.status}`, href: `/dashboard/admin/clients/${workspaceId}` }],
+        cards: [{ title: name, subtitle: `${subscription.plan} · ${subscription.status}`, href: "/dashboard/admin/clients" }],
       };
     },
   },
@@ -685,7 +685,7 @@ const adminOnlyTools: AssistantTool[] = [
       const status = oneOf(args, "status", SUB_STATUSES, true)! as SubscriptionStatus;
       await updateWorkspaceSubscription({ workspaceId, plan, status, dueAt: previous.dueAt });
       await addAuditEvent(workspaceId, ctx.email, "subscription.changed_by_assistant", { from: previous, to: { plan, status } });
-      return { data: { workspaceId, plan, status }, cards: [{ title: "Plan updated", subtitle: `${plan} · ${status}`, href: `/dashboard/admin/clients/${workspaceId}` }] };
+      return { data: { workspaceId, plan, status }, cards: [{ title: "Plan updated", subtitle: `${plan} · ${status}`, href: "/dashboard/admin/clients" }] };
     },
   },
   {
@@ -751,7 +751,7 @@ const adminOnlyTools: AssistantTool[] = [
       const status = oneOf(args, "status", ["active", "suspended"] as const, true)!;
       await updateWorkspaceUser({ workspaceId, userId, status });
       await addAuditEvent(workspaceId, ctx.email, "user.status_changed_by_assistant", { userId, status });
-      return { data: { userId, status }, cards: [{ title: "Team member updated", subtitle: status, href: `/dashboard/admin/clients/${workspaceId}` }] };
+      return { data: { userId, status }, cards: [{ title: "Team member updated", subtitle: status, href: "/dashboard/admin/clients" }] };
     },
   },
   {
