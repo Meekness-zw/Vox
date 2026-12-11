@@ -1092,6 +1092,33 @@ async def voice_token(
     return VoiceTokenResponse(token=token, voiceId=voice_id, model=model)
 
 
+class ListenTokenResponse(BaseModel):
+    token: str
+
+
+@app.post("/v1/voice/listen-token", response_model=ListenTokenResponse)
+async def listen_token(authorization: Optional[str] = Header(default=None)) -> ListenTokenResponse:
+    """A single-use ElevenLabs token for live transcription, so the browser
+    can stream the microphone to Scribe while the ElevenLabs key stays here."""
+    authorize(authorization)
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Listening is not configured")
+    try:
+        response = await http_client.post(
+            "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe",
+            headers={"xi-api-key": key},
+        )
+        response.raise_for_status()
+        token = str(response.json().get("token") or "")
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("Listen token request failed: %s", error)
+        raise HTTPException(status_code=502, detail="Listening provider request failed") from error
+    if not token:
+        raise HTTPException(status_code=502, detail="Listening provider returned no token")
+    return ListenTokenResponse(token=token)
+
+
 _voices_cache: dict[str, Any] = {"at": 0.0, "voices": []}
 
 

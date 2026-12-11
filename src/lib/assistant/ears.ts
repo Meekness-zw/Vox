@@ -1,0 +1,226 @@
+"use client";
+
+import { apiFetch } from "./client-auth";
+
+/**
+ * The drop's ears: the microphone stays open the whole time the drop is,
+ * with the browser's echo cancellation on so it doesn't hear its own voice.
+ *
+ * - Voice detection runs locally on the microphone level, so the drop knows
+ *   the instant someone starts talking (no waiting for words).
+ * - What they say is transcribed live by ElevenLabs Scribe, which is far
+ *   more accurate than the browser's speech recognition. Words Scribe was
+ *   unsure of are reported, so the AI can ask instead of guessing.
+ */
+
+export type Heard = { text: string; unclear: string[] };
+
+export type EarsEvents = {
+  /** Someone started talking (from the microphone level, before any words). */
+  voice: () => void;
+  /** Words so far in what they're saying. */
+  partial: (text: string) => void;
+  /** They finished a sentence and paused. */
+  heard: (heard: Heard) => void;
+  /** Live transcription isn't available: the caller falls back. */
+  failed: (reason: string) => void;
+};
+
+const RATE = 16_000;
+/** How long a pause ends what they're saying. */
+const SILENCE_SECS = 0.7;
+/** Sound must last this long to count as someone talking, not a click or cough. */
+const VOICE_MS = 160;
+/** Words Scribe gave less confidence than this are flagged as unclear. */
+const UNSURE_LOGPROB = -1.2;
+
+function toBase64(samples: Int16Array) {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** Average down to 16 kHz mono 16-bit PCM, which Scribe expects. */
+function downsample(input: Float32Array, fromRate: number): Int16Array {
+  const ratio = fromRate / RATE;
+  const length = Math.floor(input.length / ratio);
+  const out = new Int16Array(length);
+  for (let i = 0; i < length; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += input[j];
+    const sample = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+    out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  return out;
+}
+
+export class Ears {
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private processor: ScriptProcessorNode | null = null;
+  private socket: WebSocket | null = null;
+  private pending: Int16Array[] = [];
+  private closed = false;
+  private paused = false;
+  private connecting = false;
+  /** Background noise level, learned while it's quiet. */
+  private floor = 0.004;
+  private loudSince = 0;
+  private talking = false;
+  private quietSince = 0;
+  /** Connections that dropped straight after opening, to stop retrying a lost cause. */
+  private quickDrops = 0;
+
+  constructor(private on: EarsEvents) {}
+
+  get ready() {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  /** Must be called from a tap, so the browser allows the microphone. */
+  async start() {
+    this.closed = false;
+    if (!this.stream) {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      const ctx = new AudioContext();
+      const source = ctx.createMediaStreamSource(this.stream);
+      // ScriptProcessor is old but works everywhere, and needs no extra file.
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      processor.onaudioprocess = (event) => this.process(event.inputBuffer.getChannelData(0), ctx.sampleRate);
+      source.connect(processor);
+      // It has to reach an output to run; a silent gain keeps it inaudible.
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      processor.connect(mute);
+      mute.connect(ctx.destination);
+      this.ctx = ctx;
+      this.processor = processor;
+    }
+    void this.ctx?.resume();
+    await this.connect();
+  }
+
+  /** Muted: nothing is sent or detected, but the microphone stays ready. */
+  setPaused(paused: boolean) {
+    this.paused = paused;
+    this.loudSince = 0;
+    this.talking = false;
+  }
+
+  stop() {
+    this.closed = true;
+    try { this.socket?.close(); } catch {}
+    this.socket = null;
+    this.processor?.disconnect();
+    this.processor = null;
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+    void this.ctx?.close().catch(() => undefined);
+    this.ctx = null;
+    this.pending = [];
+  }
+
+  private async connect() {
+    if (this.closed || this.connecting || this.socket) return;
+    this.connecting = true;
+    try {
+      const response = await apiFetch("/api/assistant/listen", { method: "POST" });
+      if (!response.ok) {
+        this.on.failed(response.status === 503 ? "unavailable" : "error");
+        return;
+      }
+      const { token } = (await response.json()) as { token: string };
+      const params = new URLSearchParams({
+        model_id: "scribe_v2_realtime",
+        token,
+        audio_format: "pcm_16000",
+        commit_strategy: "vad",
+        vad_silence_threshold_secs: String(SILENCE_SECS),
+        include_timestamps: "true",
+      });
+      const socket = new WebSocket(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`);
+      this.socket = socket;
+      socket.onopen = () => {
+        const queued = this.pending.splice(0);
+        for (const chunk of queued) this.send(chunk);
+      };
+      const opened = performance.now();
+      socket.onmessage = (event) => this.message(String(event.data));
+      socket.onclose = () => {
+        if (this.socket === socket) this.socket = null;
+        if (this.closed) return;
+        this.quickDrops = performance.now() - opened < 3_000 ? this.quickDrops + 1 : 0;
+        if (this.quickDrops >= 3) { this.closed = true; this.on.failed("error"); return; }
+        // Sessions end (time limits, network): the next sound opens a new one.
+      };
+    } catch {
+      this.on.failed("error");
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private message(raw: string) {
+    let event: { message_type?: string; text?: string; error?: string; words?: { text: string; type?: string; logprob?: number }[] | null };
+    try { event = JSON.parse(raw); } catch { return; }
+    const type = event.message_type ?? "";
+    if (type === "partial_transcript") {
+      if (event.text?.trim()) this.on.partial(event.text.trim());
+    } else if (type === "committed_transcript_with_timestamps") {
+      const text = event.text?.trim() ?? "";
+      if (!text) return;
+      const unclear = (event.words ?? [])
+        .filter((w) => w.type !== "spacing" && typeof w.logprob === "number" && w.logprob < UNSURE_LOGPROB)
+        .map((w) => w.text.trim())
+        .filter((w) => w.length > 1);
+      this.on.heard({ text, unclear });
+    } else if (type === "auth_error" || type === "quota_exceeded" || type === "unaccepted_terms") {
+      this.closed = true;
+      this.on.failed(type);
+    }
+  }
+
+  private send(chunk: Int16Array) {
+    this.socket?.send(JSON.stringify({
+      message_type: "input_audio_chunk",
+      audio_base_64: toBase64(chunk),
+      commit: false,
+      sample_rate: RATE,
+    }));
+  }
+
+  private process(input: Float32Array, rate: number) {
+    if (this.paused || this.closed) return;
+    // Voice detection on the level: louder than the room for long enough.
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const level = Math.sqrt(sum / input.length);
+    const now = performance.now();
+    const loud = level > Math.max(0.012, this.floor * 3.5);
+    if (loud) {
+      this.quietSince = 0;
+      if (!this.loudSince) this.loudSince = now;
+      if (!this.talking && now - this.loudSince >= VOICE_MS) {
+        this.talking = true;
+        this.on.voice();
+      }
+    } else {
+      this.loudSince = 0;
+      if (!this.quietSince) this.quietSince = now;
+      if (this.talking && now - this.quietSince > 500) this.talking = false;
+      this.floor += (level - this.floor) * 0.02; // learn the room while it's quiet
+    }
+    const chunk = downsample(input, rate);
+    if (this.ready) this.send(chunk);
+    else {
+      this.pending.push(chunk);
+      if (this.pending.length > 40) this.pending.shift(); // keep the last ~5 seconds
+      void this.connect();
+    }
+  }
+}

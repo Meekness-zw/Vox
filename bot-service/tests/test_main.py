@@ -395,6 +395,19 @@ class AssistantDepthAndSearchTests(unittest.TestCase):
             TestClient(app).post("/v1/assistant", json={**body, "depth": "deep"})
             self.assertEqual(post.call_args.kwargs["json"]["model"], "deep-model")
 
+    def test_listen_token_is_a_realtime_scribe_token(self) -> None:
+        provider = Mock(status_code=200, text="")
+        provider.json.return_value = {"token": "sutkn_abc"}
+        provider.raise_for_status = Mock()
+        env = {"ELEVENLABS_API_KEY": "el-key", "VOX_BOT_SERVICE_TOKEN": ""}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            response = TestClient(app).post("/v1/voice/listen-token")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"token": "sutkn_abc"})
+        self.assertTrue(post.call_args.args[0].endswith("/single-use-token/realtime_scribe"))
+
     def test_thinking_models_get_their_own_settings(self) -> None:
         provider = Mock(status_code=200, text="")
         provider.json.return_value = {"choices": [{"message": {"content": "Done."}}]}

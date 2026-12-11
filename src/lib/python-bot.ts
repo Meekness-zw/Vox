@@ -429,6 +429,34 @@ export type VoiceSession = { token: string; voiceId: string; model: string };
 /** The drop's default voices: Jessica for clients, Charlie for the Auvryx admin. */
 export const DEFAULT_ASSISTANT_VOICE = { client: "cgSgspJ2msm6clMCkdW9", admin: "IKne3meq5aSn9XLyUdCD" };
 
+/**
+ * A single-use ElevenLabs token for live transcription (Scribe realtime):
+ * the drop streams the microphone straight to ElevenLabs with it.
+ */
+export async function requestListenToken(): Promise<string | null> {
+  const key = process.env.ELEVENLABS_API_KEY?.trim();
+  try {
+    const response = key
+      ? await fetch("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", {
+          method: "POST",
+          headers: { "xi-api-key": key },
+          signal: AbortSignal.timeout(8_000),
+          cache: "no-store",
+        })
+      : await fetch(`${baseUrl()}/v1/voice/listen-token`, {
+          method: "POST",
+          headers: headers(),
+          signal: AbortSignal.timeout(8_000),
+          cache: "no-store",
+        });
+    if (!response.ok) return null;
+    const { token } = (await response.json()) as { token?: string };
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function requestVoiceToken(mode: "client" | "admin" = "client"): Promise<VoiceSession | null> {
   const key = process.env.ELEVENLABS_API_KEY?.trim();
   const voiceId = (mode === "admin"

@@ -24,9 +24,10 @@ const sora = Sora({
 });
 
 export const metadata: Metadata = {
+  // The browser tab just says Auvryx on every page, whatever the page calls itself.
   title: {
-    default: "Auvryx · AI that answers your customers and helps run your business",
-    template: "%s · Auvryx",
+    default: "Auvryx",
+    template: "Auvryx",
   },
   description:
     "Auvryx answers your calls, chat, WhatsApp and SMS 24/7 and books appointments. From Growth up, it becomes a Business AI: bookkeeping, invoices, marketing and meetings with your AI.",

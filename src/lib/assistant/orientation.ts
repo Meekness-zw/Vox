@@ -175,6 +175,7 @@ async function systemPrompt(ctx: AssistantContext, agent: Agent, state: Orientat
     "When something is better as a document (a price list, menu, policy), call need_from_owner and tell them they can add it under Knowledge later.",
     "When the important areas are covered (usually ten to fifteen questions), or they want to wrap up, sum up what you learned in two or three sentences, thank them, and call finish_orientation. If they want to stop for now, tell them it's saved and they can continue any time, and call pause_orientation.",
     "Messages starting with [TOOL_RESULT] come from the app, not the person.",
+    "Their words reach you through speech recognition and can be misheard. Words marked [heard unclearly: …] may be wrong. Never save a fact you're unsure you heard right (especially prices, names, numbers and times): ask about just that bit first.",
     `THE BUSINESS SO FAR\n${profile
       ? [`Name: ${profile.businessName}`, `Industry: ${profile.industry}`, `Description: ${profile.description}`, `Services: ${profile.services}`, `Hours: ${profile.businessHours}`, `Languages: ${profile.languages}`].join("\n")
       : "No company profile yet."}`,

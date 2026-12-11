@@ -7,13 +7,14 @@ import { Check, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Mini
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
+import { Ears, type Heard } from "@/lib/assistant/ears";
 import type { UiAction } from "@/lib/assistant/ui-tools";
 import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, type DropStyle } from "./drop-style";
 
 const floatSizeFor = (style: DropStyle) => dropSizes(style)[0] + 8;
 import { cn } from "@/lib/utils";
 
-type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[] };
+type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[] };
 type Status = "idle" | "thinking" | "speaking" | "listening" | "recording";
 
 /* ---- Minimal Web Speech API typings -------------------------------------- */
@@ -133,8 +134,17 @@ const NO = /^(no|nope|cancel|stop|don'?t|wait|hold on|never ?mind)\b/i;
 /** For anything that can't be undone, "yeah" isn't enough. */
 const CONFIRM = /\b(confirm(ed)?|yes,? (delete|remove|suspend|go ahead)|delete it|remove it|suspend (them|him|her)|that'?s (exactly )?right)\b/i;
 
+/** Words the transcriber wasn't sure of go to the AI too, so it can ask rather than guess. */
 const historyOf = (turns: Turn[]) =>
-  turns.filter((t) => t.text.trim()).map((t) => ({ role: t.role === "you" ? "user" : "assistant", content: t.text }));
+  turns.filter((t) => t.text.trim()).map((t) => ({
+    role: t.role === "you" ? "user" : "assistant",
+    content: t.unclear?.length ? `${t.text} [heard unclearly: ${t.unclear.join(", ")}]` : t.text,
+  }));
+
+/** "Go on": they paused the AI but want it to carry on. */
+const CONTINUE = /^(go on|go ahead|carry on|continue|keep going|sorry,? go on|no,? (go on|carry on|continue)|it'?s fine,? (go on|continue)|you (were saying|can continue))\b/i;
+/** How long a pause waits for words before the AI carries on (a cough, a noise). */
+const HOLD_MS = 2_500;
 
 const LABEL: Record<Status, string> = {
   idle: "Type or tap the mic",
@@ -165,7 +175,10 @@ export function AssistantOrb({
 }) {
   const pathname = usePathname();
   const voiceUrl = stage ? `/api/assistant/voice?orientation=${encodeURIComponent(stage.agentId)}` : "/api/assistant/voice";
-  const handsFree = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
+  const browserListens = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
+  /** Live transcription (ElevenLabs) is running: always listening, in any browser. */
+  const [earsOk, setEarsOk] = useState(false);
+  const handsFree = browserListens || earsOk;
   const router = useRouter();
   const [open, setOpen] = useState(false);
   /** The written transcript only shows when they ask for it. */
@@ -195,6 +208,18 @@ export function AssistantOrb({
   const [news, setNews] = useState<{ id: string; text: string }[]>([]);
   const newsRef = useRef<{ id: string; text: string }[]>([]);
   const jobsRunning = useRef(false);
+  /** The always-open microphone, and what it's listening for right now. */
+  const ears = useRef<Ears | null>(null);
+  const earsLive = useRef(false);
+  const earMode = useRef<"turn" | "barge" | "off">("off");
+  /** The AI paused because they started talking; it carries on if they don't. */
+  const holding = useRef(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** They spoke while the AI was still working out its reply: add to what they said. */
+  const mergeNext = useRef(false);
+  const earsRef = useRef<{ voice: () => void; partial: (text: string) => void; heard: (heard: Heard) => void }>({
+    voice: () => {}, partial: () => {}, heard: () => {},
+  });
   const announceRef = useRef<() => void>(() => {});
 
   const generation = useRef(0);
@@ -207,7 +232,7 @@ export function AssistantOrb({
   const mutedRef = useRef(false);
   const voiceRef = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
-  const askRef = useRef<(text: string) => void>(() => {});
+  const askRef = useRef<(text: string, unclear?: string[]) => void>(() => {});
   const listenRef = useRef<(mode?: "turn" | "barge") => void>(() => {});
   /** What the AI is saying right now, to tell its echo from the person. */
   const aiSaying = useRef("");
@@ -254,6 +279,11 @@ export function AssistantOrb({
   };
 
   const stopVoices = useCallback(() => {
+    if (holding.current) {
+      holding.current = false;
+      clearTimeout(holdTimer.current);
+      void audioCtx.current?.resume();
+    }
     try { recognition.current?.abort(); } catch {}
     recognition.current = null;
     bargeClaim.current = null;
@@ -273,6 +303,18 @@ export function AssistantOrb({
    * is talking, and if the person starts speaking the AI stops and listens.
    */
   const listen = useCallback((mode: "turn" | "barge" = "turn") => {
+    if (earsLive.current) {
+      // The microphone is always open; this just says whose turn it is.
+      if (mode === "turn") {
+        if (ending.current) { ending.current = false; closeRef.current(); return; }
+        earMode.current = "turn";
+        if (!mutedRef.current && voiceRef.current) setStatus("listening");
+        else setStatus("idle");
+      } else {
+        earMode.current = "barge";
+      }
+      return;
+    }
     if (mode === "turn") {
       if (ending.current) { ending.current = false; closeRef.current(); return; }
       // Already listening while the AI spoke: that listener becomes their turn.
@@ -368,8 +410,121 @@ export function AssistantOrb({
   }, []);
   useEffect(() => { listenRef.current = listen; }, [listen]);
 
+  /* ---- The always-open microphone ---------------------------------------- */
+
+  /** They started talking over the AI: pause it straight away and listen. */
+  const hold = () => {
+    if (holding.current) return;
+    holding.current = true;
+    void audioCtx.current?.suspend();
+    if (audio.current && !audio.current.paused) audio.current.pause();
+    window.speechSynthesis?.pause();
+    setStatus("listening");
+    clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(carryOn, HOLD_MS);
+  };
+
+  /** It was a noise, or they said "go on": the AI picks up where it stopped. */
+  const carryOn = () => {
+    if (!holding.current) return;
+    holding.current = false;
+    clearTimeout(holdTimer.current);
+    setInterim("");
+    void audioCtx.current?.resume();
+    if (audio.current?.src && audio.current.paused && !audio.current.ended) void audio.current.play().catch(() => undefined);
+    window.speechSynthesis?.resume();
+    setStatus("speaking");
+  };
+
+  /** They really are talking: the AI stops, and it's their turn. */
+  const giveFloor = (merge: boolean) => {
+    cutInRef.current();
+    mergeNext.current = merge;
+    earMode.current = "turn";
+    setStatus("listening");
+  };
+
+  earsRef.current = {
+    voice: () => {
+      if (mutedRef.current || !voiceRef.current) return;
+      if (earMode.current === "barge" && statusRef.current === "speaking") hold();
+    },
+    partial: (text) => {
+      if (mutedRef.current) return;
+      if (earMode.current === "turn" || holding.current) setInterim(text);
+      if (holding.current) {
+        // Still talking: keep the AI paused while they get it out.
+        clearTimeout(holdTimer.current);
+        holdTimer.current = setTimeout(carryOn, HOLD_MS);
+        const words = wordsOf(text).length;
+        if (!CONTINUE.test(text) && words >= 3 && isUserSpeech(text, aiSaying.current)) giveFloor(false);
+        else if (words >= 3 && !isUserSpeech(text, aiSaying.current)) carryOn(); // only its own echo
+      } else if (earMode.current === "barge" && wordsOf(text).length >= 2 && isUserSpeech(text, aiSaying.current)) {
+        // Talking while the AI is still working out its reply (or the pause was missed).
+        giveFloor(statusRef.current === "thinking" && !aiSaying.current.trim());
+      }
+    },
+    heard: ({ text, unclear }) => {
+      if (mutedRef.current || earMode.current === "off") return;
+      if (earMode.current === "turn") { setInterim(""); askRef.current(text, unclear); return; }
+      // Barge mode: the AI was talking or thinking when this was said.
+      if (holding.current && CONTINUE.test(text)) { carryOn(); return; }
+      if (!isUserSpeech(text, aiSaying.current) && wordsOf(text).length > 1) {
+        if (holding.current) carryOn(); // only its own echo
+        return;
+      }
+      const merge = statusRef.current === "thinking" && !aiSaying.current.trim();
+      giveFloor(merge);
+      setInterim("");
+      askRef.current(text, unclear);
+    },
+  };
+
+  /** Open the microphone for the whole conversation. Runs inside the tap that opened the drop. */
+  function startEars() {
+    if (ears.current || !navigator.mediaDevices?.getUserMedia) return;
+    const instance = new Ears({
+      voice: () => earsRef.current.voice(),
+      partial: (text) => earsRef.current.partial(text),
+      heard: (heard) => earsRef.current.heard(heard),
+      failed: () => {
+        // Fall back to the browser's own listening.
+        if (ears.current !== instance) return;
+        instance.stop();
+        ears.current = null;
+        earsLive.current = false;
+        setEarsOk(false);
+        if (statusRef.current === "listening") listenRef.current();
+      },
+    });
+    ears.current = instance;
+    earsLive.current = true;
+    setEarsOk(true);
+    // Whatever the browser recognizer was doing, the new ears take over.
+    try { recognition.current?.abort(); } catch {}
+    recognition.current = null;
+    bargeClaim.current = null;
+    void instance.start().catch(() => {
+      if (ears.current !== instance) return;
+      ears.current = null;
+      earsLive.current = false;
+      setEarsOk(false);
+      setError("Microphone access is blocked. Allow it in your browser, or type below.");
+    });
+  }
+
+  function stopEars() {
+    ears.current?.stop();
+    ears.current = null;
+    earsLive.current = false;
+    earMode.current = "off";
+  }
+
   /** The person talked over the AI: stop it, but keep the microphone open. */
   cutInRef.current = () => {
+    holding.current = false;
+    clearTimeout(holdTimer.current);
+    void audioCtx.current?.resume();
     generation.current += 1;
     abort.current?.abort();
     abort.current = null;
@@ -736,8 +891,8 @@ export function AssistantOrb({
     void speak("Okay, I've cancelled it. Nothing was changed.");
   }, [speak, stopVoices]);
 
-  const ask = useCallback((text: string) => {
-    const clean = text.trim();
+  const ask = useCallback((text: string, unclear: string[] = []) => {
+    let clean = text.trim();
     if (!clean) return;
     if (pendingRef.current) {
       const strict = pendingRef.current.destructive;
@@ -758,7 +913,21 @@ export function AssistantOrb({
     }
     generation.current += 1;
     stopVoices();
-    addTurn({ role: "you", text: clean });
+    if (mergeNext.current) {
+      // They kept talking before the AI said anything: it's one message.
+      mergeNext.current = false;
+      const kept = [...turnsRef.current];
+      if (kept.at(-1)?.role === "ai" && !kept.at(-1)?.text.trim()) kept.pop();
+      const previous = kept.at(-1);
+      if (previous?.role === "you") {
+        kept.pop();
+        clean = `${previous.text} ${clean}`;
+        unclear = [...(previous.unclear ?? []), ...unclear];
+      }
+      turnsRef.current = kept;
+      setTurns(kept);
+    }
+    addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined });
     void call({ messages: historyOf(turnsRef.current) });
   }, [call, cancelTask, confirmTask, speak, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
@@ -861,6 +1030,7 @@ export function AssistantOrb({
   function openOrb() {
     setOpen(true);
     ensureAudio();
+    startEars();
     greet(turnsRef.current.length > 0);
   }
 
@@ -868,6 +1038,7 @@ export function AssistantOrb({
     generation.current += 1;
     ending.current = false;
     stopVoices();
+    stopEars();
     setStatus("idle");
     setOpen(false);
     setTranscript(false);
@@ -905,7 +1076,7 @@ export function AssistantOrb({
     if (status === "speaking") return interrupt();
     if (status === "recording" || (!handsFree && status === "idle")) return void micPressed();
     if (handsFree && (muted || !voiceOn)) {
-      setMuted(false); mutedRef.current = false;
+      setMuted(false); mutedRef.current = false; ears.current?.setPaused(false);
       setVoiceOn(true); voiceRef.current = true;
     }
     generation.current += 1;
@@ -918,6 +1089,7 @@ export function AssistantOrb({
       const next = !muted;
       setMuted(next);
       mutedRef.current = next;
+      ears.current?.setPaused(next);
       if (next) { try { recognition.current?.abort(); } catch {} recognition.current = null; setInterim(""); setStatus("idle"); }
       else { if (!voiceRef.current) { setVoiceOn(true); voiceRef.current = true; } listen(); }
       return;
@@ -965,7 +1137,7 @@ export function AssistantOrb({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  useEffect(() => () => { generation.current += 1; stopVoices(); }, [stopVoices]);
+  useEffect(() => () => { generation.current += 1; stopVoices(); ears.current?.stop(); }, [stopVoices]);
 
   // On a client's dashboard, the iframe is only as big as the drop needs.
   useEffect(() => {
