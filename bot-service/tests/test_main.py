@@ -377,5 +377,92 @@ class AssistantEndpointTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 503)
 
+
+class FakeStream:
+    """Stands in for httpx's streamed provider response."""
+
+    def __init__(self, lines, status_code=200):
+        self.lines = lines
+        self.status_code = status_code
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def aread(self):
+        return b"error"
+
+    async def aiter_lines(self):
+        for line in self.lines:
+            yield line
+
+
+class AssistantStreamTests(unittest.TestCase):
+    def stream(self, lines, tools=None):
+        import json as _json
+        client = TestClient(app)
+        env = {"OPENAI_API_KEY": "test-key", "AI_GATEWAY_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": ""}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.stream", new=Mock(return_value=FakeStream(lines))
+        ):
+            response = client.post("/v1/assistant/stream", json={
+                "system": "You are the business AI.",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "tools": tools or [
+                    {"name": "invoices", "description": "x", "parameters": {"type": "object", "properties": {}}},
+                    {"name": "cashbook", "description": "x", "parameters": {"type": "object", "properties": {}}},
+                ],
+            })
+        return response, [_json.loads(line) for line in response.text.splitlines() if line]
+
+    def test_streams_text_as_it_arrives(self) -> None:
+        response, events = self.stream([
+            'data: {"choices":[{"delta":{"content":"Good "}}]}',
+            'data: {"choices":[{"delta":{"content":"morning."}}]}',
+            "data: [DONE]",
+        ])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([e["delta"] for e in events if e["type"] == "text"], ["Good ", "morning."])
+        self.assertEqual(events[-1]["type"], "done")
+
+    def test_collects_parallel_tool_calls_and_drops_unknown_ones(self) -> None:
+        _, events = self.stream([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"invoices","arguments":"{\\"sta"}}]}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"tus\\": \\"sent\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"cashbook","arguments":"{}"}}]}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"function":{"name":"wipe_database","arguments":"{}"}}]}}]}',
+            "data: [DONE]",
+        ])
+        actions = next(e for e in events if e["type"] == "actions")["actions"]
+        self.assertEqual(actions, [
+            {"name": "invoices", "arguments": {"status": "sent"}},
+            {"name": "cashbook", "arguments": {}},
+        ])
+
+
+class VoiceTokenTests(unittest.TestCase):
+    def test_returns_single_use_token_and_voice(self) -> None:
+        client = TestClient(app)
+        provider = Mock()
+        provider.raise_for_status = Mock()
+        provider.json = Mock(return_value={"token": "sutkn_abc"})
+        post = AsyncMock(return_value=provider)
+        env = {"ELEVENLABS_API_KEY": "el-key", "VOX_BOT_SERVICE_TOKEN": "", "ELEVENLABS_ASSISTANT_VOICE_ID": "voice123"}
+        with patch.dict(os.environ, env, clear=False), patch("app.main.http_client.post", new=post):
+            response = client.post("/v1/voice/token")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["token"], "sutkn_abc")
+        self.assertEqual(response.json()["voiceId"], "voice123")
+        self.assertIn("/v1/single-use-token/tts_websocket", post.call_args.args[0])
+        self.assertEqual(post.call_args.kwargs["headers"], {"xi-api-key": "el-key"})
+
+    def test_reports_missing_voice_key(self) -> None:
+        client = TestClient(app)
+        with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": ""}, clear=False):
+            response = client.post("/v1/voice/token")
+        self.assertEqual(response.status_code, 503)
+
 if __name__ == "__main__":
     unittest.main()

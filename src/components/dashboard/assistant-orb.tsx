@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, FileText, Loader2, Mic, MicOff, RotateCcw, Send, SkipForward, Volume2, VolumeX, X } from "lucide-react";
+import { Check, FileText, Loader2, Mic, MicOff, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
+import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { cn } from "@/lib/utils";
 
 type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[] };
@@ -16,6 +17,7 @@ type Recognition = {
   continuous: boolean;
   interimResults: boolean;
   start: () => void;
+  stop: () => void;
   abort: () => void;
   onresult: ((e: { resultIndex: number; results: { length: number; [i: number]: RecognitionResult } }) => void) | null;
   onend: (() => void) | null;
@@ -38,6 +40,29 @@ function speakable(text: string) {
     .trim();
 }
 
+/** Last resort only: the most natural voice the browser has. */
+function naturalBrowserVoice() {
+  const voices = window.speechSynthesis?.getVoices() ?? [];
+  const english = voices.filter((v) => v.lang.startsWith("en"));
+  return english.find((v) => /natural|neural|premium|enhanced/i.test(v.name))
+    ?? english.find((v) => /google (uk|us) english|samantha|daniel|serena/i.test(v.name))
+    ?? english[0];
+}
+
+async function fetchVoiceSession(): Promise<VoiceSession | "unavailable" | null> {
+  try {
+    const response = await fetch("/api/assistant/voice", { method: "POST" });
+    if (response.status === 503 || response.status === 403) return "unavailable";
+    if (!response.ok) return null;
+    return (await response.json()) as VoiceSession;
+  } catch {
+    return null;
+  }
+}
+
+/** How long a pause means they have finished talking. */
+const END_OF_TURN_MS = 800;
+
 function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
   player.src = url;
   player.onended = () => { URL.revokeObjectURL(url); onDone(); };
@@ -48,7 +73,7 @@ const YES = /^(yes|yeah|yep|yup|sure|ok(ay)?|confirm(ed)?|go ahead|do it|please 
 const NO = /^(no|nope|cancel|stop|don'?t|wait|hold on|never ?mind)\b/i;
 
 const historyOf = (turns: Turn[]) =>
-  turns.map((t) => ({ role: t.role === "you" ? "user" : "assistant", content: t.text }));
+  turns.filter((t) => t.text.trim()).map((t) => ({ role: t.role === "you" ? "user" : "assistant", content: t.text }));
 
 const LABEL: Record<Status, string> = {
   idle: "Type or tap the mic",
@@ -75,6 +100,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const [voiceOn, setVoiceOn] = useState(true);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
+  const [activity, setActivity] = useState("");
 
   const generation = useRef(0);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -88,11 +114,29 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   const scroller = useRef<HTMLDivElement>(null);
   const askRef = useRef<(text: string) => void>(() => {});
   const listenRef = useRef<() => void>(() => {});
+  /** Web Audio: the voice plays through here, and the drop moves with it. */
+  const audioCtx = useRef<AudioContext | null>(null);
+  const analyser = useRef<AnalyserNode | null>(null);
+  const clipRouted = useRef(false);
+  /** The live ElevenLabs voice for the current reply. */
+  const live = useRef<LiveVoice | null>(null);
+  /** The next voice token, fetched ahead so speech never waits for one. */
+  const voiceSession = useRef<{ at: number; promise: Promise<VoiceSession | "unavailable" | null> } | null>(null);
+  const liveAvailable = useRef(true);
+  const drop = useRef<HTMLSpanElement>(null);
+  const statusRef = useRef<Status>("idle");
+  /** Whether the neural voice is available; falls back to the browser's. */
+  const neural = useRef(true);
+  /** Clips waiting to be spoken, for the current turn only. */
+  const speech = useRef({ gen: -1, queue: [] as Promise<() => Promise<void>>[], running: false, finished: false });
+  /** The request in flight, cancelled when the user interrupts. */
+  const abort = useRef<AbortController | null>(null);
 
   useEffect(() => { turnsRef.current = turns; }, [turns]);
   useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   useEffect(() => { voiceRef.current = voiceOn; }, [voiceOn]);
+  useEffect(() => { statusRef.current = status; }, [status]);
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [turns, interim, pending]);
@@ -109,6 +153,11 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     try { recognition.current?.abort(); } catch {}
     recognition.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
+    abort.current?.abort();
+    abort.current = null;
+    live.current?.stop();
+    live.current = null;
+    speech.current = { gen: -1, queue: [], running: false, finished: false };
     audio.current?.pause();
     window.speechSynthesis?.cancel();
     setInterim("");
@@ -124,6 +173,8 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     rec.continuous = false;
     rec.interimResults = true;
     let heard = "";
+    let latest = "";
+    let pause: ReturnType<typeof setTimeout> | undefined;
     rec.onresult = (event) => {
       let partial = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -131,7 +182,11 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
         if (result.isFinal) heard += result[0].transcript;
         else partial += result[0].transcript;
       }
+      latest = (heard + partial).trim();
       setInterim(heard + partial);
+      // Answer as soon as they pause, not when the browser decides they've stopped.
+      clearTimeout(pause);
+      if (latest) pause = setTimeout(() => { try { rec.stop(); } catch {} }, END_OF_TURN_MS);
     };
     rec.onerror = (event) => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
@@ -143,8 +198,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
     rec.onend = () => {
       if (gen !== generation.current || recognition.current !== rec) return;
       recognition.current = null;
+      clearTimeout(pause);
       setInterim("");
-      if (heard.trim()) askRef.current(heard.trim());
+      const said = heard.trim() || latest;
+      if (said) askRef.current(said);
       else if (!mutedRef.current && voiceRef.current) listenRef.current();
       else setStatus("idle");
     };
@@ -154,57 +211,277 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   }, []);
   useEffect(() => { listenRef.current = listen; }, [listen]);
 
-  const speak = useCallback(async (text: string) => {
-    const gen = generation.current;
-    const done = () => { if (gen === generation.current) listen(); };
-    if (!voiceRef.current) { setStatus("idle"); return; }
-    setStatus("speaking");
-    const words = speakable(text);
+  /* ---- Speech: sentence by sentence, the next clip fetched while one plays -- */
+
+  /** Starts fetching the voice for `text` now; the returned function plays it. */
+  const prepare = useCallback(async (text: string): Promise<() => Promise<void>> => {
+    const browserVoice = () => new Promise<void>((resolve) => {
+      if (!("speechSynthesis" in window)) return resolve();
+      const utterance = new SpeechSynthesisUtterance(text);
+      const natural = naturalBrowserVoice();
+      if (natural) utterance.voice = natural;
+      utterance.rate = 1.02;
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      window.speechSynthesis.speak(utterance);
+    });
+    if (!neural.current) return browserVoice;
     try {
       const response = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: words.slice(0, 4000) }),
+        body: JSON.stringify({ text }),
       });
+      // No neural voice configured: stop asking for one this session.
+      if (response.status === 501) neural.current = false;
       if (!response.ok) throw new Error("no neural voice");
       const url = URL.createObjectURL(await response.blob());
-      if (gen !== generation.current) return;
-      audio.current ??= new Audio();
-      await playClip(audio.current, url, done);
+      return () => new Promise<void>((resolve) => {
+        audio.current ??= new Audio();
+        void audioCtx.current?.resume();
+        playClip(audio.current, url, resolve).catch(() => { URL.revokeObjectURL(url); resolve(); });
+        audio.current.onerror = () => resolve();
+        audio.current.onpause = () => resolve();
+      });
     } catch {
-      if (!("speechSynthesis" in window)) return done();
-      const utterance = new SpeechSynthesisUtterance(words);
-      utterance.rate = 1.02;
-      utterance.onend = done;
-      utterance.onerror = done;
-      window.speechSynthesis.speak(utterance);
+      return browserVoice;
     }
+  }, []);
+
+  /** Once everything queued has been said (or there was nothing), go back to listening. */
+  const afterSpeech = useCallback((gen: number) => {
+    const s = speech.current;
+    if (gen !== generation.current || s.gen !== gen || s.running || s.queue.length || !s.finished) return;
+    listen();
   }, [listen]);
 
+  const drain = useCallback(async (gen: number) => {
+    const s = speech.current;
+    s.running = true;
+    setStatus("speaking");
+    while (s.queue.length) {
+      const play = await s.queue.shift()!;
+      if (gen !== generation.current) return;
+      await play();
+      if (gen !== generation.current) return;
+    }
+    s.running = false;
+    afterSpeech(gen);
+  }, [afterSpeech]);
+
+  const enqueueSpeech = useCallback((gen: number, text: string) => {
+    const words = speakable(text);
+    if (!voiceRef.current || !words || gen !== generation.current) return;
+    const s = speech.current;
+    if (s.gen !== gen) speech.current = { gen, queue: [], running: false, finished: false };
+    speech.current.queue.push(prepare(words.slice(0, 4000)));
+    if (!speech.current.running) void drain(gen);
+  }, [drain, prepare]);
+
+  const finishSpeech = useCallback((gen: number) => {
+    if (gen !== generation.current) return;
+    if (!voiceRef.current) { setStatus("idle"); return; }
+    if (speech.current.gen !== gen) speech.current = { gen, queue: [], running: false, finished: false };
+    speech.current.finished = true;
+    afterSpeech(gen);
+  }, [afterSpeech]);
+
+  const speak = useCallback((text: string) => {
+    const gen = generation.current;
+    enqueueSpeech(gen, text);
+    finishSpeech(gen);
+  }, [enqueueSpeech, finishSpeech]);
+
+  /** Hand out the token fetched earlier and start fetching the next one. */
+  const takeVoiceSession = useCallback(async (): Promise<VoiceSession | null> => {
+    if (!liveAvailable.current) return null;
+    let held = voiceSession.current;
+    if (!held || Date.now() - held.at > 12 * 60_000) held = { at: Date.now(), promise: fetchVoiceSession() };
+    voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+    const session = await held.promise;
+    if (session === "unavailable") {
+      liveAvailable.current = false;
+      voiceSession.current = null;
+      return null;
+    }
+    return session;
+  }, []);
+
+  /** Must run inside a click so the browser lets the AI's voice play. */
+  function ensureAudio() {
+    audio.current ??= new Audio();
+    try {
+      if (!audioCtx.current) {
+        const ctx = new AudioContext();
+        const node = ctx.createAnalyser();
+        node.fftSize = 512;
+        node.connect(ctx.destination);
+        audioCtx.current = ctx;
+        analyser.current = node;
+      }
+      if (!clipRouted.current && analyser.current) {
+        audioCtx.current.createMediaElementSource(audio.current).connect(analyser.current);
+        clipRouted.current = true;
+      }
+      void audioCtx.current.resume();
+    } catch {
+      // No Web Audio: clips still play straight from the audio element.
+    }
+    if (liveAvailable.current && !voiceSession.current) {
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession() };
+    }
+  }
+
+  const updateTurn = (id: number, patch: Partial<Turn>) => {
+    const next = turnsRef.current.map((t) => (t.id === id ? { ...t, ...patch } : t));
+    turnsRef.current = next;
+    setTurns(next);
+  };
 
   const call = useCallback(async (payload: Record<string, unknown>) => {
     const gen = generation.current;
     setStatus("thinking");
+    setActivity("");
     setError("");
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    const id = (turnId.current += 1);
+    turnsRef.current = [...turnsRef.current, { id, role: "ai", text: "" }];
+    setTurns(turnsRef.current);
+    let text = "";
+    let spokenUpTo = 0;
+    let cards: AssistantCard[] = [];
+    let ended = false;
+
+    // Speak each finished sentence while the rest is still being written.
+    // The first one goes alone so the voice starts quickly; later ones are
+    // grouped so the voice keeps a natural flow.
+    const speakReady = (final: boolean) => {
+      const rest = text.slice(spokenUpTo);
+      let cut = final ? rest.length : -1;
+      if (!final) {
+        const min = spokenUpTo === 0 ? 1 : 90;
+        for (const match of rest.matchAll(/[.!?](?=\s)|\n/g)) {
+          const end = match.index + 1;
+          if (end >= min) { cut = end; if (spokenUpTo === 0) break; }
+        }
+      }
+      if (cut <= 0) return;
+      const chunk = rest.slice(0, cut).trim();
+      spokenUpTo += cut;
+      if (chunk) enqueueSpeech(gen, chunk);
+    };
+
+    // The voice: live ElevenLabs if available, else clips, else nothing.
+    let voiceMode: "wait" | "live" | "clips" | "none" = voiceRef.current ? "wait" : "none";
+    const toClips = () => {
+      if (gen !== generation.current) return;
+      voiceMode = "clips";
+      speakReady(ended);
+      if (ended) finishSpeech(gen);
+    };
+    if (voiceMode === "wait") {
+      void takeVoiceSession().then((session) => {
+        if (gen !== generation.current || voiceMode !== "wait") return;
+        const ctx = audioCtx.current;
+        const out = analyser.current;
+        if (!session || !ctx || !out) return toClips();
+        void ctx.resume();
+        const voice = new LiveVoice(ctx, out, session, {
+          start: () => { if (gen === generation.current) setStatus("speaking"); },
+          fail: () => { if (live.current === voice) live.current = null; toClips(); },
+        });
+        live.current = voice;
+        voiceMode = "live";
+        if (text) voice.write(text);
+        if (ended) voice.end();
+        void voice.done.then(() => {
+          if (gen !== generation.current || voiceMode !== "live" || live.current !== voice) return;
+          live.current = null;
+          listen();
+        });
+      });
+    }
+    const voiceWrite = (delta: string) => {
+      if (voiceMode === "live") live.current?.write(delta);
+      else if (voiceMode === "clips") speakReady(false);
+    };
+    const voiceFlush = () => {
+      if (voiceMode === "live") live.current?.flush();
+      else if (voiceMode === "clips") speakReady(true);
+    };
+    const voiceEnd = () => {
+      ended = true;
+      if (voiceMode === "live") live.current?.end();
+      else if (voiceMode === "clips") { speakReady(true); finishSpeech(gen); }
+      else if (voiceMode === "none") setStatus("idle");
+    };
+
     try {
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ voice: voiceRef.current, ...payload }),
+        signal: controller.signal,
       });
-      const data = (await response.json()) as { reply?: string; cards?: AssistantCard[]; pending?: AssistantPending; error?: string };
-      if (!response.ok || !data.reply) throw new Error(data.error || "Your AI could not answer just now.");
+      if (!response.ok || !response.body) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Your AI could not answer just now.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let failure = "";
+      const handle = (line: string) => {
+        if (!line.trim() || gen !== generation.current) return;
+        let event: { type: string; delta?: string; label?: string; cards?: AssistantCard[]; pending?: AssistantPending; message?: string };
+        try { event = JSON.parse(line); } catch { return; }
+        if (event.type === "text" && event.delta) {
+          text += event.delta;
+          setActivity("");
+          updateTurn(id, { text });
+          voiceWrite(event.delta);
+        } else if (event.type === "status" && event.label) {
+          voiceFlush();
+          setActivity(event.label);
+        } else if (event.type === "cards" && event.cards?.length) {
+          cards = [...cards, ...event.cards].slice(-8);
+          updateTurn(id, { cards });
+        } else if (event.type === "pending" && event.pending) {
+          setPending(event.pending);
+          pendingRef.current = event.pending;
+        } else if (event.type === "error") {
+          failure = event.message || "Your AI could not answer just now.";
+        }
+      };
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        lines.forEach(handle);
+      }
+      handle(buffer);
       if (gen !== generation.current) return;
-      addTurn({ role: "ai", text: data.reply, cards: data.cards?.length ? data.cards : undefined });
-      setPending(data.pending ?? null);
-      pendingRef.current = data.pending ?? null;
-      await speak(data.reply);
+      setActivity("");
+      if (failure && !text) throw new Error(failure);
+      if (failure) setError(failure);
+      voiceEnd();
     } catch (caught) {
       if (gen !== generation.current) return;
+      setActivity("");
+      live.current?.stop();
+      live.current = null;
+      if (!text && !cards.length) {
+        turnsRef.current = turnsRef.current.filter((t) => t.id !== id);
+        setTurns(turnsRef.current);
+      }
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
       setStatus("idle");
     }
-  }, [speak]);
+  }, [enqueueSpeech, finishSpeech, listen, takeVoiceSession]);
 
   const confirmTask = useCallback(() => {
     const task = pendingRef.current;
@@ -245,8 +522,7 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
 
   function openOrb() {
     setOpen(true);
-    // Created inside the click so browsers allow the AI's voice to play.
-    audio.current ??= new Audio();
+    ensureAudio();
     if (!turnsRef.current.length) {
       generation.current += 1;
       void call({ opening: true, messages: [] });
@@ -282,6 +558,18 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   }
 
   function interrupt() {
+    generation.current += 1;
+    stopVoices();
+    listen();
+  }
+
+  function dropPressed() {
+    if (status === "speaking") return interrupt();
+    if (status === "recording" || (!handsFree && status === "idle")) return void micPressed();
+    if (handsFree && (muted || !voiceOn)) {
+      setMuted(false); mutedRef.current = false;
+      setVoiceOn(true); voiceRef.current = true;
+    }
     generation.current += 1;
     stopVoices();
     listen();
@@ -335,7 +623,32 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
   });
   useEffect(() => () => { generation.current += 1; stopVoices(); }, [stopVoices]);
 
-  const live = status === "listening" || status === "speaking" || status === "recording";
+  // The drop moves with the voice: louder speech, bigger ripple.
+  useEffect(() => {
+    if (!open) return;
+    const samples = new Uint8Array(512);
+    let level = 0;
+    let frame = 0;
+    const tick = (time: number) => {
+      let target = 0;
+      if (statusRef.current === "speaking") {
+        const node = analyser.current;
+        if (node) {
+          node.getByteTimeDomainData(samples);
+          let sum = 0;
+          for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+          target = Math.min(1, Math.sqrt(sum / samples.length) * 4.5);
+        }
+        // The browser voice can't be measured: move as if talking.
+        if (target < 0.02 && !live.current) target = 0.25 + 0.2 * Math.sin(time / 110) * Math.sin(time / 47);
+      }
+      level += (target - level) * (target > level ? 0.45 : 0.12);
+      drop.current?.style.setProperty("--level", level.toFixed(3));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
 
   return (
     <>
@@ -351,9 +664,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
           <span className="pointer-events-none hidden rounded-full bg-ink/85 px-3 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg backdrop-blur transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:block">
             {mode === "admin" ? "Ask the operations AI" : `Hi ${firstName || "there"}, talk to me`}
           </span>
-          <span className="relative flex size-16 items-center justify-center">
-            <span className="motion-safe-anim absolute inset-0 rounded-full border border-signal/50 [animation:ring-out_2.4s_ease-out_infinite]" aria-hidden="true" />
-            <span className="liquid-orb size-14 transition-transform duration-300 group-hover:scale-110 group-focus-visible:scale-110" data-state="idle" aria-hidden="true" />
+          <span className="relative flex size-16 items-center justify-center transition-transform duration-300 group-hover:scale-110 group-focus-visible:scale-110" aria-hidden="true">
+            <span className="drop-ripple" />
+            <span className="water-drop size-14" data-state="idle" />
           </span>
         </button>
       )}
@@ -385,27 +698,33 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
 
           <div className="relative flex flex-col items-center px-4 pb-3 pt-5">
             <div aria-hidden="true" className="absolute inset-x-0 top-0 h-40 bg-[radial-gradient(55%_60%_at_50%_30%,color-mix(in_srgb,var(--signal)_22%,transparent),transparent)]" />
-            <div className="relative flex size-24 items-center justify-center">
-              {live && (
+            <button
+              type="button"
+              onClick={dropPressed}
+              disabled={status === "thinking"}
+              aria-label={status === "speaking" ? "Interrupt" : "Talk"}
+              title={status === "speaking" ? "Tap to cut in" : "Tap to talk"}
+              className="relative flex size-28 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+            >
+              {(status === "listening" || status === "speaking" || status === "recording") && (
                 <>
-                  <span className="motion-safe-anim absolute inset-0 rounded-full border border-signal/50 [animation:ring-out_1.8s_ease-out_infinite]" />
-                  <span className="motion-safe-anim absolute inset-0 rounded-full border border-signal/30 [animation:ring-out_1.8s_ease-out_0.9s_infinite]" />
+                  <span className="drop-ripple" />
+                  <span className="drop-ripple [animation-delay:1.2s]" />
                 </>
               )}
               <span
-                className={cn("liquid-orb size-20 transition-transform duration-500", status === "speaking" && "scale-110")}
-                data-state={status === "thinking" ? "thinking" : status === "speaking" ? "speaking" : "idle"}
+                ref={drop}
+                className="water-drop size-24"
+                data-state={status === "recording" ? "listening" : status === "idle" ? "idle" : status}
               />
-            </div>
+            </button>
             <p className="relative mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-white/55" role="status" aria-live="polite">
               {status === "thinking"
-                ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> Thinking</span>
+                ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
                 : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk" : LABEL[status]}
             </p>
             {status === "speaking" && (
-              <button type="button" onClick={interrupt} className="relative mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs text-white/80 hover:bg-white/15">
-                <SkipForward className="size-3" /> Let me speak
-              </button>
+              <p className="relative mt-1 text-[11px] text-white/40">Tap the drop to cut in</p>
             )}
           </div>
 
@@ -416,7 +735,9 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
                   "max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6",
                   turn.role === "you" ? "bg-signal text-signal-foreground" : "bg-white/[0.08] text-white/90"
                 )}>
-                  {turn.role === "ai" ? speakable(turn.text) : turn.text}
+                  {turn.role === "ai"
+                    ? turn.text ? speakable(turn.text) : <span className="inline-flex gap-1 py-1.5" aria-label="Thinking"><Dot /><Dot delay="150ms" /><Dot delay="300ms" /></span>
+                    : turn.text}
                 </p>
                 {turn.cards && (
                   <ul className="mt-2 w-full max-w-[88%] space-y-1.5">
@@ -482,6 +803,10 @@ export function AssistantOrb({ mode, firstName }: { mode: AssistantMode; firstNa
       )}
     </>
   );
+}
+
+function Dot({ delay = "0ms" }: { delay?: string }) {
+  return <span className="size-1.5 animate-bounce rounded-full bg-white/60" style={{ animationDelay: delay }} />;
 }
 
 function RecordCard({ card }: { card: AssistantCard }) {

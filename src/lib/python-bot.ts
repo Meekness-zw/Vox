@@ -322,3 +322,117 @@ export async function requestAssistantTurn(input: {
   };
   return { reply: result.reply?.trim() ?? "", action: result.action ?? undefined };
 }
+
+export type AssistantAction = { name: string; arguments: Record<string, unknown> };
+
+/**
+ * The orb, streamed. `onText` gets the words as they are written, so the
+ * browser can show and speak them straight away. Lookups the AI asks for
+ * come back together at the end so they can run side by side.
+ *
+ * Falls back to the one-shot endpoint if the bot service is older.
+ */
+export async function streamAssistantTurn(
+  input: { system: string; messages: AssistantTurnMessage[]; tools: AssistantToolSpec[]; voice: boolean },
+  onText: (delta: string) => void,
+): Promise<{ text: string; actions: AssistantAction[] }> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl()}/v1/assistant/stream`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(65_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new Error("Your AI is unavailable right now. Please try again shortly.", { cause: error });
+  }
+  if (response.status === 404 || response.status === 405) {
+    const result = await requestAssistantTurn(input);
+    if (result.reply) onText(result.reply);
+    return { text: result.reply, actions: result.action ? [result.action] : [] };
+  }
+  if (!response.ok || !response.body) {
+    console.error("Assistant stream error", response.status, (await response.text()).slice(0, 300));
+    throw new Error("Your AI could not answer just now. Please try again.");
+  }
+
+  let text = "";
+  let actions: AssistantAction[] = [];
+  let buffer = "";
+  const decoder = new TextDecoder();
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    let event: { type?: string; delta?: string; actions?: AssistantAction[]; message?: string };
+    try { event = JSON.parse(line); } catch { return; }
+    if (event.type === "text" && event.delta) {
+      text += event.delta;
+      onText(event.delta);
+    } else if (event.type === "actions" && Array.isArray(event.actions)) {
+      actions = event.actions;
+    } else if (event.type === "error") {
+      throw new Error("Your AI could not answer just now. Please try again.");
+    }
+  };
+  const reader = response.body.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    lines.forEach(handle);
+  }
+  handle(buffer + decoder.decode());
+  return { text: text.trim(), actions };
+}
+
+/** MP3 speech from the bot service's ElevenLabs account. */
+export function requestBotSpeech(text: string, voiceId = "") {
+  return fetch(`${baseUrl()}/v1/tts`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text, voiceId }),
+    signal: AbortSignal.timeout(30_000),
+    cache: "no-store",
+  });
+}
+
+export type VoiceSession = { token: string; voiceId: string; model: string };
+
+/**
+ * A single-use ElevenLabs token for the orb's live voice. The website mints
+ * it itself if it has the key; otherwise the bot service does.
+ */
+export async function requestVoiceToken(): Promise<VoiceSession | null> {
+  const key = process.env.ELEVENLABS_API_KEY?.trim();
+  const voiceId = process.env.ELEVENLABS_ASSISTANT_VOICE_ID?.trim();
+  if (key) {
+    const response = await fetch("https://api.elevenlabs.io/v1/single-use-token/tts_websocket", {
+      method: "POST",
+      headers: { "xi-api-key": key },
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const { token } = (await response.json()) as { token?: string };
+    const { resolveElevenLabsVoiceId } = await import("@/lib/voice/elevenlabs-voices");
+    return token
+      ? { token, voiceId: voiceId || resolveElevenLabsVoiceId(), model: process.env.ELEVENLABS_ASSISTANT_MODEL?.trim() || "eleven_flash_v2_5" }
+      : null;
+  }
+  try {
+    const response = await fetch(`${baseUrl()}/v1/voice/token`, {
+      method: "POST",
+      headers: headers(),
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const session = (await response.json()) as Partial<VoiceSession>;
+    return session.token && session.voiceId && session.model ? (session as VoiceSession) : null;
+  } catch {
+    return null;
+  }
+}

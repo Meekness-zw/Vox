@@ -37,9 +37,3 @@ export type AssistantTool = {
 };
 
 export type AssistantPending = { token: string; summary: string };
-
-export type AssistantReply = {
-  reply: string;
-  cards: AssistantCard[];
-  pending?: AssistantPending;
-};

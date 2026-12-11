@@ -503,6 +503,15 @@ create table if not exists meta_data_deletion_requests (
   connections_removed integer not null default 0,
   created_at timestamptz not null default now()
 );
+-- What the dashboard AI has learned about how each person likes to talk
+-- (formal or casual, brief or detailed, preferences), so it can adapt.
+create table if not exists assistant_profiles (
+  user_id text primary key,
+  workspace_id text not null,
+  style_notes text not null default '',
+  turns_learned integer not null default 0,
+  updated_at timestamptz not null default now()
+);
 create unique index if not exists social_connections_id_ws_unique
   on social_connections (id,workspace_id);
 create index if not exists social_connections_ws_idx
@@ -1043,6 +1052,7 @@ alter table inbox_notifications enable row level security;
 alter table strategist_messages enable row level security;
 alter table social_connections enable row level security;
 alter table meta_data_deletion_requests enable row level security;
+alter table assistant_profiles enable row level security;
 alter table social_posts enable row level security;
 alter table social_post_targets enable row level security;
 alter table strategist_automation_settings enable row level security;

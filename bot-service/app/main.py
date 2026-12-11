@@ -17,6 +17,7 @@ import json
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 
@@ -911,6 +912,184 @@ async def assistant(
     if not text:
         raise HTTPException(status_code=502, detail="Assistant returned an empty reply")
     return AssistantResponse(reply=text, model=model)
+
+
+def assistant_payload(req: AssistantRequest, model: str, stream: bool) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": req.system},
+            *[m.model_dump() for m in req.messages],
+        ],
+        "temperature": 0.4,
+        "max_tokens": 400 if req.voice else 1_000,
+    }
+    if stream:
+        payload["stream"] = True
+    if req.tools:
+        payload["tools"] = [
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description, "parameters": t.parameters},
+            }
+            for t in req.tools
+        ]
+    return payload
+
+
+@app.post("/v1/assistant/stream")
+async def assistant_stream(
+    req: AssistantRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> StreamingResponse:
+    """The orb, streamed: words are sent as they are written, so the website
+    can start speaking the first sentence while the rest is still coming.
+
+    Newline-delimited JSON events:
+      {"type": "text", "delta": "..."}
+      {"type": "actions", "actions": [{"name": ..., "arguments": {...}}, ...]}
+      {"type": "done", "model": "..."} | {"type": "error", "message": "..."}
+    Several lookups may be requested at once; the website runs them together.
+    """
+    authorize(authorization)
+    base_url, api_key, model = assistant_model()
+    payload = assistant_payload(req, model, stream=True)
+    allowed = {tool.name for tool in req.tools}
+
+    async def events():
+        calls: dict[int, dict[str, str]] = {}
+        try:
+            async with http_client.stream(
+                "POST",
+                f"{base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+                timeout=httpx.Timeout(60.0, connect=5.0),
+            ) as response:
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode(errors="replace")[:500]
+                    logger.warning("Assistant stream provider returned %s: %s", response.status_code, body)
+                    yield json.dumps({"type": "error", "message": "Assistant provider request failed"}) + "\n"
+                    return
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(data)["choices"][0].get("delta") or {}
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        continue
+                    text = delta.get("content")
+                    if text:
+                        yield json.dumps({"type": "text", "delta": text}) + "\n"
+                    for call in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(int(call.get("index", 0)), {"name": "", "arguments": ""})
+                        function = call.get("function") or {}
+                        slot["name"] += function.get("name") or ""
+                        slot["arguments"] += function.get("arguments") or ""
+        except httpx.HTTPError as error:
+            logger.warning("Assistant stream failed: %s", error)
+            yield json.dumps({"type": "error", "message": "Assistant provider unreachable"}) + "\n"
+            return
+        actions = []
+        for _, call in sorted(calls.items()):
+            if call["name"] not in allowed:
+                continue
+            try:
+                arguments = json.loads(call["arguments"] or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+            actions.append({"name": call["name"], "arguments": arguments if isinstance(arguments, dict) else {}})
+        if actions:
+            yield json.dumps({"type": "actions", "actions": actions}) + "\n"
+        yield json.dumps({"type": "done", "model": model}) + "\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def assistant_voice() -> tuple[str, str]:
+    voice_id = (
+        os.getenv("ELEVENLABS_ASSISTANT_VOICE_ID", "").strip()
+        or os.getenv("ELEVENLABS_MICHEAL_VOICE_ID", "").strip()
+        or "YPtbPhafrxFTDAeaPP4w"
+    )
+    return voice_id, os.getenv("ELEVENLABS_ASSISTANT_MODEL", "eleven_flash_v2_5").strip() or "eleven_flash_v2_5"
+
+
+class VoiceTokenResponse(BaseModel):
+    token: str
+    voiceId: str
+    model: str
+
+
+@app.post("/v1/voice/token", response_model=VoiceTokenResponse)
+async def voice_token(authorization: Optional[str] = Header(default=None)) -> VoiceTokenResponse:
+    """A single-use ElevenLabs token, so the browser can stream the orb's
+    voice straight from ElevenLabs while the ElevenLabs key stays here."""
+    authorize(authorization)
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Voice is not configured")
+    try:
+        response = await http_client.post(
+            "https://api.elevenlabs.io/v1/single-use-token/tts_websocket",
+            headers={"xi-api-key": key},
+        )
+        response.raise_for_status()
+        token = str(response.json().get("token") or "")
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("Voice token request failed: %s", error)
+        raise HTTPException(status_code=502, detail="Voice provider request failed") from error
+    if not token:
+        raise HTTPException(status_code=502, detail="Voice provider returned no token")
+    voice_id, model = assistant_voice()
+    return VoiceTokenResponse(token=token, voiceId=voice_id, model=model)
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4_000)
+    voiceId: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
+
+
+@app.post("/v1/tts")
+async def text_to_speech(req: SpeechRequest, authorization: Optional[str] = Header(default=None)) -> StreamingResponse:
+    """MP3 speech for the website when the key only lives here."""
+    authorize(authorization)
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Voice is not configured")
+    default_voice, model = assistant_voice()
+    request = http_client.build_request(
+        "POST",
+        f"https://api.elevenlabs.io/v1/text-to-speech/{req.voiceId or default_voice}/stream"
+        "?output_format=mp3_44100_128&optimize_streaming_latency=3",
+        headers={"xi-api-key": key, "content-type": "application/json"},
+        json={
+            "text": req.text,
+            "model_id": model,
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.75, "style": 0.2, "speed": 1.05, "use_speaker_boost": True},
+        },
+        timeout=httpx.Timeout(30.0, connect=5.0),
+    )
+    response = await http_client.send(request, stream=True)
+    if response.status_code >= 400:
+        await response.aclose()
+        raise HTTPException(status_code=502, detail="Voice provider request failed")
+
+    async def audio():
+        try:
+            async for chunk in response.aiter_bytes():
+                yield chunk
+        finally:
+            await response.aclose()
+
+    return StreamingResponse(audio(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/v1/reply", response_model=ReplyResponse)

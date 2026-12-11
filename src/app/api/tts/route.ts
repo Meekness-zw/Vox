@@ -2,6 +2,7 @@ import { experimental_generateSpeech as generateSpeech } from "ai";
 import { hasModelCredentials } from "@/lib/agent-runtime";
 import { resolveElevenLabsVoiceId } from "@/lib/voice/elevenlabs-voices";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
+import { requestBotSpeech } from "@/lib/python-bot";
 
 export const maxDuration = 30;
 
@@ -14,7 +15,7 @@ export const maxDuration = 30;
  */
 export async function POST(req: Request) {
   if (bodyTooLarge(req, 32_000)) return Response.json({ error: "Request is too large." }, { status: 413 });
-  if (!(await allowRequest(req, "tts", 30))) return Response.json({ error: "Too many requests." }, { status: 429 });
+  if (!(await allowRequest(req, "tts", 120))) return Response.json({ error: "Too many requests." }, { status: 429 });
   let body: { text?: string; voice?: string };
   try { body = await req.json(); }
   catch { return Response.json({ error: "Invalid JSON body" }, { status: 400 }); }
@@ -56,7 +57,18 @@ export async function POST(req: Request) {
     }
   }
 
-  // 2) AI Gateway speech (OpenAI-compatible neural voices)
+  // 2) ElevenLabs through the bot service, which holds the key for calls.
+  if (!elevenKey && process.env.VOX_BOT_SERVICE_URL) {
+    const voiceId = voice ? resolveElevenLabsVoiceId(voice) : "";
+    const res = await requestBotSpeech(text, voiceId).catch(() => null);
+    if (res?.ok && res.body) {
+      return new Response(res.body, {
+        headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
+      });
+    }
+  }
+
+  // 3) AI Gateway speech (OpenAI-compatible neural voices)
   if (hasModelCredentials()) {
     try {
       const { audio } = await generateSpeech({
@@ -72,6 +84,6 @@ export async function POST(req: Request) {
     }
   }
 
-  // 3) No neural provider configured.
+  // 4) No neural provider configured.
   return Response.json({ error: "no_tts_provider" }, { status: 501 });
 }
