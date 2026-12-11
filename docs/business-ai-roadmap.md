@@ -1,0 +1,82 @@
+# Auvryx Business AI roadmap
+
+Starter ($99) is the AI receptionist. Growth ($439), Pro ($799) and Enterprise
+(custom) add the Business AI: a partner that runs the back office, learns the
+business, and can be met with and called.
+
+Ticked items are built and checked. Each stage ships on its own so it can be
+tested before the next one starts.
+
+## Plans
+
+| Plan | Price | What it does |
+| --- | --- | --- |
+| Starter | $99 | AI receptionist: calls, website chat, SMS, bookings, call summaries |
+| Growth | $439 | Everything in Starter plus the Business AI |
+| Pro | $799 | Growth with more volume, unlimited agents, custom branding |
+| Enterprise | Custom | Custom deployment, integrations and support |
+
+## Stage 1: plan locks and the meeting room
+
+- [x] New plan line-up and prices ($99 / $439 / $799 / Custom)
+- [x] Pricing page shows which Business AI features are live and which are coming soon
+- [x] One place that decides what each plan unlocks (`src/lib/entitlements.ts`)
+- [x] Starter workspaces see Business AI pages locked, with an upgrade screen
+- [x] Business AI actions and APIs refuse Starter workspaces on the server, not just in the menu
+- [x] Meeting room page: the day's report (activity, bookings, money) beside the bot
+- [x] Voice meeting in the browser: the bot opens with a briefing, then you talk it through hands-free
+  (built; needs the Railway backend connected to hear a real answer)
+- [x] Typed questions in the meeting for when you cannot talk
+- [x] Meeting replies are short spoken sentences, not written reports
+  (instruction sent with every meeting turn; check the tone once the backend is connected)
+- [ ] Create the $439 Growth price in Stripe and set `STRIPE_PRICE_GROWTH` (owner task)
+- [ ] Connect the Railway backend so the meeting has a brain (needs the Railway URL and token)
+
+- [x] Demo account signs in as the Owner, so the demo shows the Business AI
+
+## Stage 2: social inboxes
+
+- [x] One inbox for Instagram DMs, Facebook Messenger and WhatsApp
+- [x] Meta webhooks for Instagram and Messenger messages
+- [x] The bot replies on those channels with the same knowledge as the receptionist
+- [x] Hand a conversation to a person, and back to the bot
+- [x] Each client switches bot replies on or off per Instagram / Facebook account (Growth Studio), off by default
+- [x] Privacy Policy, Terms and data deletion pages; Meta deauthorize and data deletion callbacks
+- [x] Clients warned when no assistant is active, or when Meta stops accepting a connection
+- [x] Automated test standing in for Meta (`npm run test:meta`)
+- [ ] Live test with a real Page and Instagram account (needs META_APP_SECRET and the webhook set in the Meta dashboard)
+- [ ] Meta app review for `instagram_manage_messages` and `pages_messaging` (owner task, takes days to weeks)
+- [x] Stop scheduled social posts for workspaces that drop to Starter
+- [ ] Other platforms that allow bots (Telegram, TikTok business messaging) once the first three are solid
+
+## Stage 3: inventory
+
+- [ ] Common inventory model: products, variants, stock levels, prices
+- [ ] Spreadsheet / CSV upload and Google Sheets sync
+- [ ] Shopify
+- [ ] Square and Lightspeed POS
+- [ ] QuickBooks, Xero and Zoho Inventory
+- [ ] General connector (webhook / API) for any other system
+- [ ] The bot answers "do you have it in stock?" and warns about low stock
+- [ ] Sales the bot makes or books reduce stock
+
+## Stage 4: bookkeeping that runs itself
+
+- [ ] Inventory sales and purchases post to the cashbook automatically
+- [ ] Two-way sync with QuickBooks, Xero and Zoho Books
+- [ ] Monthly profit and loss, cash flow and stock value reports
+
+## Stage 5: learning and tasks
+
+- [ ] Business memory: the bot keeps facts it learns from the owner, chats and reports
+- [ ] Owner can see, correct and delete what it has learnt
+- [ ] Task list: give the bot a task in words, it plans the steps and reports back
+- [ ] Tasks can use every connected system (inventory, books, social, calendar, SMS)
+- [ ] Recurring tasks ("every Monday, send me last week's numbers")
+- [ ] Approval step before the bot spends money or posts publicly
+
+## Stage 6: calls with the bot
+
+- [ ] Phone the business AI from your own phone (Twilio number for owners)
+- [ ] The bot can phone the owner with an alert or a scheduled briefing
+- [ ] Meeting notes and action items saved after every meeting and call

@@ -6,21 +6,39 @@ import {
   Send,
   Plug,
   BarChart3,
+  Presentation,
+  Receipt,
+  Megaphone,
+  Sparkles,
 } from "lucide-react";
+import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Everything in Auvryx: AI voice agents, chat agents, knowledge base training, SMS messaging, integrations, and analytics.",
+    "Everything in Auvryx: an AI that answers your calls, chat, WhatsApp and SMS and books appointments, plus a Business AI for bookkeeping, invoices, marketing and meetings with your AI.",
 };
 
-const sections = [
+type Tier = "every" | "growth" | "soon";
+const TIER_LABEL: Record<Tier, string> = {
+  every: "Every plan",
+  growth: "Growth and above",
+  soon: "Coming to Growth and above",
+};
+
+const sections: {
+  icon: typeof Phone;
+  title: string;
+  tier: Tier;
+  groups: { name: string; items: string[] }[];
+}[] = [
   {
     icon: Phone,
-    title: "Voice Agent",
+    title: "Phone answering",
+    tier: "every",
     groups: [
       {
-        name: "AI Phone Receptionist",
+        name: "Answers your calls",
         items: [
           "Answer inbound calls 24/7",
           "Transfer & route calls",
@@ -53,7 +71,8 @@ const sections = [
   },
   {
     icon: MessageSquare,
-    title: "Chat Agent",
+    title: "Chat and messaging",
+    tier: "every",
     groups: [
       {
         name: "Website Chat",
@@ -77,7 +96,8 @@ const sections = [
   },
   {
     icon: BookOpen,
-    title: "AI Knowledge Base",
+    title: "Knows your business",
+    tier: "every",
     groups: [
       {
         name: "Train agents using",
@@ -91,7 +111,8 @@ const sections = [
   },
   {
     icon: Send,
-    title: "SMS Messaging",
+    title: "SMS from the dashboard",
+    tier: "every",
     groups: [
       {
         name: "Dashboard SMS",
@@ -107,6 +128,7 @@ const sections = [
   {
     icon: Plug,
     title: "Integrations",
+    tier: "every",
     groups: [
       { name: "CRM", items: ["Signed outbound CRM webhooks", "Lead delivery log", "Retry tracking"] },
       { name: "Calendars", items: ["Google Calendar", "Per-business availability", "Double-booking protection"] },
@@ -116,6 +138,7 @@ const sections = [
   {
     icon: BarChart3,
     title: "Analytics & Admin",
+    tier: "every",
     groups: [
       {
         name: "Analytics dashboard",
@@ -141,45 +164,98 @@ const sections = [
       },
     ],
   },
+  {
+    icon: Presentation,
+    title: "Meeting room",
+    tier: "growth",
+    groups: [
+      {
+        name: "Meet with your AI",
+        items: [
+          "Daily briefing on activity, bookings and money",
+          "Talk it through out loud, hands-free",
+          "Type questions when you can't talk",
+          "Short, spoken answers, not long reports",
+        ],
+      },
+    ],
+  },
+  {
+    icon: Receipt,
+    title: "Business Copilot",
+    tier: "growth",
+    groups: [
+      { name: "Bookkeeping", items: ["Income and expense records", "Cashbook", "Business analyses on request"] },
+      { name: "Paperwork", items: ["Invoices", "Business documents", "Fill your AI's brief from a document you already have"] },
+    ],
+  },
+  {
+    icon: Megaphone,
+    title: "Growth Studio",
+    tier: "growth",
+    groups: [
+      { name: "Strategy", items: ["Talk through the business with an AI strategist", "Research opportunities", "Plan campaigns"] },
+      { name: "Social publishing", items: ["Connect Facebook and Instagram", "Approve a posting calendar", "Scheduled posts publish automatically", "Nothing is posted without your approval"] },
+    ],
+  },
+  {
+    icon: Sparkles,
+    title: "Coming next",
+    tier: "soon",
+    groups: [
+      { name: "Social inboxes", items: ["Instagram DMs", "Facebook Messenger", "On/off switch for each account", "Take over any chat"] },
+      { name: "Inventory", items: ["Shopify", "Square and Lightspeed", "QuickBooks, Xero and Zoho", "Spreadsheets and CSV", "Stock answers and sales update stock"] },
+      { name: "Works alongside you", items: ["Learns how your business works", "Give it tasks, including recurring ones", "Phone your AI, or have it call you", "Asks before spending money or posting"] },
+    ],
+  },
 ];
 
 export default function FeaturesPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-      <div className="mx-auto max-w-2xl text-center">
-        <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
-          Everything you need to handle every conversation
-        </h1>
-        <p className="mt-4 text-lg text-muted-foreground">
-          A complete AI voice and chat platform — from the first ring to the
-          saved appointment and conversation record.
-        </p>
-      </div>
+    <>
+      <PageHero eyebrow="Features" title="Answers your customers. Helps run your business.">
+        Every plan gives you an AI that answers calls, chat, WhatsApp and SMS and
+        books appointments. From Growth up, the same AI becomes a Business AI:
+        it keeps your books, prepares invoices, plans your marketing and meets
+        with you about the business.
+      </PageHero>
 
-      <div className="mt-16 space-y-16">
-        {sections.map((section) => (
-          <section key={section.title}>
-            <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                <section.icon className="size-5" />
-              </div>
-              <h2 className="text-2xl font-bold tracking-tight">
-                {section.title}
-              </h2>
-            </div>
-            <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {section.groups.map((g) => (
-                <div
-                  key={g.name}
-                  className="rounded-xl border border-border bg-card p-6"
+      <div className="mx-auto max-w-7xl space-y-3 px-3 py-3 sm:space-y-4 sm:px-4 sm:py-4">
+        {sections.map((section, i) => (
+          <section
+            key={section.title}
+            className="glass grid gap-6 rounded-[1.75rem] p-7 sm:p-10 lg:grid-cols-[18rem_1fr]"
+          >
+            <div className="flex items-start justify-between lg:flex-col lg:justify-start lg:gap-6">
+              <span className="flex size-14 items-center justify-center rounded-2xl bg-ink text-signal">
+                <section.icon className="size-6" />
+              </span>
+              <div className="text-right lg:text-left">
+                <span className="font-mono text-sm text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
+                <h2 className="text-3xl font-semibold tracking-[-0.02em]">{section.title}</h2>
+                <span
+                  className={
+                    section.tier === "every"
+                      ? "mt-2 inline-block rounded-full bg-white/70 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground"
+                      : section.tier === "growth"
+                        ? "mt-2 inline-block rounded-full bg-signal px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-signal-foreground"
+                        : "mt-2 inline-block rounded-full border border-dashed border-ink/30 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground"
+                  }
                 >
-                  <h3 className="text-sm font-semibold text-muted-foreground">
+                  {TIER_LABEL[section.tier]}
+                </span>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {section.groups.map((g) => (
+                <div key={g.name} className="rounded-2xl border border-white/70 bg-white/45 p-6">
+                  <h3 className="font-mono text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground">
                     {g.name}
                   </h3>
-                  <ul className="mt-3 space-y-2 text-sm">
+                  <ul className="mt-4 space-y-2.5 text-[15px]">
                     {g.items.map((item) => (
-                      <li key={item} className="flex items-center gap-2">
-                        <span className="size-1.5 rounded-full bg-primary" />
+                      <li key={item} className="flex items-center gap-2.5">
+                        <span className="size-1.5 shrink-0 rounded-full bg-ink" />
                         {item}
                       </li>
                     ))}
@@ -190,6 +266,6 @@ export default function FeaturesPage() {
           </section>
         ))}
       </div>
-    </div>
+    </>
   );
 }

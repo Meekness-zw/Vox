@@ -76,6 +76,8 @@ export async function login(
           workspaceId: "ws_demo",
           email: DEMO_EMAIL,
           name: "Demo User",
+          // The demo stands in for a business owner, so it sees every tool.
+          role: "Owner",
         })
       );
       redirect("/dashboard");

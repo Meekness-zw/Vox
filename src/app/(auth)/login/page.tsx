@@ -1,23 +1,31 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth/auth-form";
+import { GoogleAuthNotice } from "@/components/auth/google-auth-notice";
 import { isDbEnabled } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ google?: string }>;
+}) {
+  const { google } = await searchParams;
   return (
     <div>
-      <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Sign in to your Auvryx dashboard.
+      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-cobalt">Welcome back</p>
+      <h1 className="text-3xl font-medium tracking-[-0.04em] sm:text-4xl">Sign in to Auvryx</h1>
+      <p className="mt-2 text-sm leading-6 text-ink/55 sm:text-base">
+        Pick up where you left off and get back to your business.
       </p>
+      <div className="mt-5"><GoogleAuthNotice code={google} /></div>
       <div className="mt-6">
         <AuthForm mode="login" />
       </div>
       {!isDbEnabled && (
-        <p className="mt-4 rounded-md border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
-          Demo mode — sign in with <strong>demo@vox.ai</strong> /{" "}
+        <p className="mt-4 rounded-2xl border border-ink/10 bg-white/60 p-4 text-xs text-ink/60">
+          Demo mode: sign in with <strong>demo@vox.ai</strong> /{" "}
           <strong>demo1234</strong>.
         </p>
       )}

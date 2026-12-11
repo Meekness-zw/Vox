@@ -81,7 +81,7 @@ export function ChatPanel({
           <div className="space-y-4">
             <Bubble role="assistant">
               Hi! 👋 I&apos;m {agentName}. Ask me about services, pricing or
-              hours — or book an appointment.
+              hours, or book an appointment.
             </Bubble>
             <div className="flex flex-wrap gap-2">
               {suggestions.map((s) => (

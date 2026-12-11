@@ -319,5 +319,63 @@ class BotEngineTests(unittest.TestCase):
             self.assertFalse(stream_token_valid({**params, "agentId": "other"}))
 
 
+
+class AssistantEndpointTests(unittest.TestCase):
+    """The dashboard Business AI: the website supplies the tools."""
+
+    tools = [{
+        "name": "invoices",
+        "description": "List invoices",
+        "parameters": {"type": "object", "properties": {}},
+    }]
+
+    def call(self, provider_message: dict, tools=None):
+        provider = Mock(status_code=200, text="")
+        provider.json.return_value = {"choices": [{"message": provider_message}]}
+        client = TestClient(app)
+        env = {"OPENAI_API_KEY": "test-key", "AI_GATEWAY_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": ""}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "app.main.http_client.post", new=AsyncMock(return_value=provider)
+        ) as post:
+            response = client.post("/v1/assistant", json={
+                "system": "You are the business AI.",
+                "messages": [{"role": "user", "content": "Any unpaid invoices?"}],
+                "tools": self.tools if tools is None else tools,
+                "voice": True,
+            })
+        return response, post
+
+    def test_returns_a_plain_reply(self) -> None:
+        response, post = self.call({"content": "All invoices are paid."})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["reply"], "All invoices are paid.")
+        self.assertIsNone(response.json()["action"])
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["tools"][0]["function"]["name"], "invoices")
+        self.assertEqual(sent["max_tokens"], 400)
+
+    def test_returns_a_supplied_tool_call(self) -> None:
+        response, _ = self.call({"content": None, "tool_calls": [
+            {"function": {"name": "invoices", "arguments": "{\"status\": \"sent\"}"}}
+        ]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["action"], {"name": "invoices", "arguments": {"status": "sent"}})
+
+    def test_ignores_tools_it_was_not_given(self) -> None:
+        response, _ = self.call({"content": "Here you go.", "tool_calls": [
+            {"function": {"name": "delete_everything", "arguments": "{}"}}
+        ]})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["action"])
+
+    def test_requires_a_provider_key(self) -> None:
+        client = TestClient(app)
+        env = {"OPENAI_API_KEY": "", "AI_GATEWAY_API_KEY": "", "VOX_BOT_SERVICE_TOKEN": ""}
+        with patch.dict(os.environ, env, clear=False):
+            response = client.post("/v1/assistant", json={
+                "system": "x", "messages": [{"role": "user", "content": "hi"}],
+            })
+        self.assertEqual(response.status_code, 503)
+
 if __name__ == "__main__":
     unittest.main()

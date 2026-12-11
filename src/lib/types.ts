@@ -42,7 +42,7 @@ export type WhatsAppProfile = {
 export type Conversation = {
   id: string;
   agentId: string;
-  channel: "voice" | "chat" | "sms" | "whatsapp";
+  channel: "voice" | "chat" | "sms" | "whatsapp" | "instagram" | "messenger";
   contact: string;
   startedAt: string;
   durationSec: number;

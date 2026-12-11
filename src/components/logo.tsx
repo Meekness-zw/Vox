@@ -6,10 +6,13 @@ export function Logo({
   className,
   href = "/",
   showText = true,
+  inverted = false,
 }: {
   className?: string;
   href?: string;
   showText?: boolean;
+  /** White mark for dark surfaces; the blue tick goes white with it. */
+  inverted?: boolean;
 }) {
   return (
     <Link
@@ -23,7 +26,7 @@ export function Logo({
         width={48}
         height={32}
         priority
-        className="h-8 w-auto"
+        className={cn("h-8 w-auto", inverted && "brightness-0 invert")}
       />
       {showText && (
         <span className="ml-2 text-xl font-semibold tracking-[0.08em]">Auvryx</span>

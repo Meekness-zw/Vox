@@ -17,6 +17,7 @@ import {
   updateInboxConversationState,
 } from "@/lib/repository";
 import { sendTwilioMessage, twilioStatusCallbackUrl } from "@/lib/twilio-messaging";
+import { findWorkspaceMessagingConnection, sendMetaMessage } from "@/lib/meta-messaging";
 import type {
   ConversationBotMode,
   ConversationPriority,
@@ -174,7 +175,7 @@ async function sendInboxReplyCore(formData: FormData) {
   const detail = await getInboxConversation(id, session.workspaceId, session.userId);
   if (!detail) throw new Error("Conversation not found.");
   if (detail.inboxStatus === "resolved") throw new Error("Reopen this conversation before replying.");
-  if (!(["chat", "sms", "whatsapp"] as const).includes(detail.channel as "chat" | "sms" | "whatsapp")) {
+  if (!(["chat", "sms", "whatsapp", "instagram", "messenger"] as const).includes(detail.channel as "chat")) {
     throw new Error("This channel does not support inbox replies.");
   }
 
@@ -184,6 +185,9 @@ async function sendInboxReplyCore(formData: FormData) {
     : detail.channel === "sms"
       ? "sms" as const
       : null;
+  const metaChannel = detail.channel === "instagram" || detail.channel === "messenger"
+    ? detail.channel
+    : null;
   const appended = await appendConversationMessage({
     id: messageId,
     workspaceId: session.workspaceId,
@@ -194,7 +198,7 @@ async function sendInboxReplyCore(formData: FormData) {
     body,
     channel: detail.channel,
     direction: "outbound",
-    deliveryStatus: twilioChannel ? "pending" : "delivered",
+    deliveryStatus: twilioChannel || metaChannel ? "pending" : "delivered",
     idempotencyKey: `inbox-reply:${session.workspaceId}:${requestId}`,
   });
 
@@ -231,6 +235,41 @@ async function sendInboxReplyCore(formData: FormData) {
         messageId: appended.message.id,
         providerMessageSid: sent.sid,
         status: sent.status,
+      });
+    } catch (error) {
+      await updateConversationMessageDelivery({
+        messageId: appended.message.id,
+        status: "failed",
+        error: error instanceof Error ? error.message.slice(0, 500) : "Delivery failed",
+      });
+      await addAuditEvent(session.workspaceId, session.email, "inbox.reply_failed", {
+        conversationId: id,
+        channel: detail.channel,
+      });
+      refreshInbox();
+      throw error;
+    }
+  }
+
+  if (metaChannel) {
+    try {
+      const connection = detail.businessAddress
+        ? await findWorkspaceMessagingConnection(
+          session.workspaceId,
+          metaChannel === "instagram" ? "instagram" : "facebook",
+          detail.businessAddress
+        )
+        : null;
+      if (!connection) {
+        throw new Error(`This ${metaChannel === "instagram" ? "Instagram account" : "Facebook Page"} is no longer connected. Reconnect Meta in Growth Studio.`);
+      }
+      // The contact is stored as "Name (id)" when a name was found.
+      const recipientId = detail.contact.match(/\(([^()]+)\)$/)?.[1] ?? detail.contact;
+      const sentId = await sendMetaMessage({ connection, recipientId, text: body });
+      await updateConversationMessageDelivery({
+        messageId: appended.message.id,
+        providerMessageSid: sentId || undefined,
+        status: "delivered",
       });
     } catch (error) {
       await updateConversationMessageDelivery({

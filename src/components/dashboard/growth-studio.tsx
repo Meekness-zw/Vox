@@ -1,13 +1,13 @@
 "use client";
 
 import { useActionState } from "react";
-import { CalendarDays, Camera, CheckCircle2, Clock3, Send, Share2, ShieldCheck, Unplug } from "lucide-react";
+import { CalendarDays, Camera, CheckCircle2, Clock3, MessageCircle, Send, Share2, ShieldCheck, Unplug } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { SocialConnection, SocialPost } from "@/lib/social-automation";
 import {
-  cancelPostAction, createPostAction, disconnectSocialAction, schedulePostAction, settingsAction,
+  autoReplyAction, cancelPostAction, createPostAction, disconnectSocialAction, schedulePostAction, settingsAction,
   type GrowthActionState,
 } from "@/app/(dashboard)/dashboard/strategy/actions";
 
@@ -24,10 +24,41 @@ function ConnectionIcon({ provider }: { provider: string }) {
   return provider === "instagram" ? <Camera className="size-5" /> : <Share2 className="size-5" />;
 }
 
-export function GrowthStudio({ connections, posts, settings, canManage, metaConfigured }: {
+/** The client's own choice: should their assistant answer this account's DMs? */
+function AutoReplySwitch({ connection, canManage, hasActiveAgent }: {
+  connection: SocialConnection; canManage: boolean; hasActiveAgent: boolean;
+}) {
+  const [state, action, pending] = useActionState(autoReplyAction, initial);
+  const where = connection.provider === "instagram" ? "Instagram DMs" : "Messenger chats";
+  return <form action={action} className="space-y-1 border-t pt-2">
+    <input type="hidden" name="connectionId" value={connection.id} />
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" name="enabled" defaultChecked={connection.autoReplyEnabled}
+        disabled={!canManage || pending} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+      <MessageCircle className="size-4 text-muted-foreground" />
+      Let my assistant answer {where}
+    </label>
+    <p className="text-xs text-muted-foreground">
+      {connection.autoReplyEnabled
+        ? connection.messagingReady
+          ? "On. Conversations appear in your Team Inbox, and you can take over any of them."
+          : "On, but Meta has not started sending this account's messages yet. Reconnect the account to finish."
+        : "Off. You answer these messages yourself in Meta's apps."}
+    </p>
+    {connection.autoReplyEnabled && !hasActiveAgent && <p role="alert" className="text-xs text-destructive">
+      You have no active assistant, so these messages won&apos;t be answered. Activate one under Bots.
+    </p>}
+    {connection.provider === "instagram" && connection.autoReplyEnabled && <p className="text-xs text-muted-foreground">
+      In the Instagram app, also turn on Settings → Messages and story replies → Message controls → <strong>Allow access to messages</strong>, or Instagram won&apos;t pass your DMs on.
+    </p>}
+    <Result state={state} />
+  </form>;
+}
+
+export function GrowthStudio({ connections, posts, settings, canManage, metaConfigured, hasActiveAgent }: {
   connections: SocialConnection[]; posts: SocialPost[];
   settings: { enabled: boolean; approvalMode: string; timezone: string; postingDays: number[]; postingTime: string };
-  canManage: boolean; metaConfigured: boolean;
+  canManage: boolean; metaConfigured: boolean; hasActiveAgent: boolean;
 }) {
   const [createState, createAction, createPending] = useActionState(createPostAction, initial);
   const [settingsState, settingsFormAction, settingsPending] = useActionState(settingsAction, initial);
@@ -38,15 +69,20 @@ export function GrowthStudio({ connections, posts, settings, canManage, metaConf
         <CardHeader><CardTitle>Connected social accounts</CardTitle><p className="text-sm text-muted-foreground">Auvryx only receives the permissions you approve. Tokens are encrypted and never shown in the dashboard.</p></CardHeader>
         <CardContent className="space-y-3">
           {!connections.length && <p className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">No social account connected yet.</p>}
-          {connections.map((connection) => <div key={connection.id} className="flex items-center gap-3 rounded-lg border p-3">
+          {connections.map((connection) => <div key={connection.id} className="space-y-2 rounded-lg border p-3"><div className="flex items-center gap-3">
             <ConnectionIcon provider={connection.provider} />
             <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{connection.accountName}</p><p className="text-xs capitalize text-muted-foreground">{connection.provider} {connection.accountType}</p></div>
-            <Badge variant={connection.status === "active" ? "success" : "muted"}>{connection.status}</Badge>
+            <Badge variant={connection.status === "active" ? "success" : connection.status === "error" ? "danger" : "muted"}>{connection.status === "error" ? "needs reconnecting" : connection.status}</Badge>
             {canManage && <form action={disconnectSocialAction}><input type="hidden" name="connectionId" value={connection.id} /><button title="Disconnect account" className="rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-destructive"><Unplug className="size-4" /></button></form>}
+          </div>
+          {connection.status === "active" && <AutoReplySwitch connection={connection} canManage={canManage} hasActiveAgent={hasActiveAgent} />}
+          {connection.status === "error" && <p className="border-t pt-2 text-xs text-destructive">
+            Facebook stopped accepting this connection (access removed, password changed, or Page admin rights lost), so messages aren&apos;t being answered. Click Connect Facebook &amp; Instagram below to fix it.
+          </p>}
           </div>)}
           {canManage && (metaConfigured
             ? <a className={buttonVariants()} href="/api/integrations/meta/connect"><Share2 className="size-4" />Connect Facebook & Instagram</a>
-            : <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">Add META_APP_ID and META_APP_SECRET to enable Facebook and Instagram connection.</p>)}
+            : <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">Connecting Facebook and Instagram is not available yet. Contact Auvryx support to have it switched on.</p>)}
         </CardContent>
       </Card>
 

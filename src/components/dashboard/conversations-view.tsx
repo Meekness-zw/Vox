@@ -7,6 +7,7 @@ import { useFormStatus } from "react-dom";
 import { AgentAvatar } from "@/components/dashboard/agent-avatar";
 import {
   ArrowLeft,
+  AtSign,
   Bot,
   Check,
   CheckCheck,
@@ -15,6 +16,7 @@ import {
   FileText,
   Headphones,
   Loader2,
+  MessageCircle,
   MessageSquare,
   Pause,
   Phone,
@@ -82,7 +84,16 @@ const channelIcon = {
   chat: MessageSquare,
   sms: MessageSquare,
   whatsapp: MessageSquare,
+  instagram: AtSign,
+  messenger: MessageCircle,
 } as const;
+
+const replyChannelLabel: Partial<Record<string, string>> = {
+  whatsapp: "WhatsApp",
+  sms: "SMS",
+  instagram: "Instagram",
+  messenger: "Messenger",
+};
 
 const statusLabel = {
   ai_active: "AI active",
@@ -284,6 +295,8 @@ function InboxToolbar({
           <option value="">All channels</option>
           <option value="voice">Voice</option>
           <option value="whatsapp">WhatsApp</option>
+          <option value="instagram">Instagram</option>
+          <option value="messenger">Messenger</option>
           <option value="sms">SMS</option>
           <option value="chat">Website chat</option>
         </FilterSelect>
@@ -747,11 +760,11 @@ function Composer({
   const [mode, setMode] = useState<"reply" | "note">("reply");
   const [noteState, noteAction] = useActionState(addInboxNote, {});
   const [replyState, replyAction] = useActionState(sendInboxReply, {});
-  const supportsReply = conversation.channel === "whatsapp" || conversation.channel === "sms" || conversation.channel === "chat";
+  const supportsReply = conversation.channel !== "voice";
   const resolved = conversation.inboxStatus === "resolved";
 
   return (
-    <div className="sticky bottom-16 z-10 border-t border-border bg-card px-4 py-3 lg:bottom-0 sm:px-5">
+    <div className="sticky bottom-[4.5rem] z-10 border-t border-border bg-card px-4 py-3 lg:bottom-0 sm:px-5">
       <div className="mb-2 flex items-center gap-1" role="tablist" aria-label="Composer mode">
         <button
           type="button"
@@ -791,7 +804,7 @@ function Composer({
             name="body"
             maxLength={4000}
             rows={3}
-            placeholder={`Reply via ${conversation.channel === "whatsapp" ? "WhatsApp" : conversation.channel === "sms" ? "SMS" : "website chat"}…`}
+            placeholder={`Reply via ${replyChannelLabel[conversation.channel] ?? "website chat"}…`}
             aria-describedby="reply-behavior"
             required
           />

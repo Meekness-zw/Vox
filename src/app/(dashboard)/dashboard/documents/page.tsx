@@ -17,11 +17,16 @@ import {
   getWorkspaceName,
   listBusinessDocuments,
 } from "@/lib/repository";
+import { workspaceHasBusinessAi } from "@/lib/entitlements";
+import { BusinessAiLocked } from "@/components/dashboard/business-ai-locked";
 
 export const dynamic = "force-dynamic";
 
 export default async function DocumentsPage() {
   const session = await requireSession();
+  if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
+    return <BusinessAiLocked title="Documents" what="Documents writes quotes, receipts and other paperwork in your branding." />;
+  }
   const [documents, storedTemplate, businessName] = await Promise.all([
     listBusinessDocuments(session.workspaceId),
     getDocumentTemplate(session.workspaceId),

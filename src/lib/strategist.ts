@@ -8,12 +8,23 @@ export const MAX_STRATEGIST_TURNS = 30;
 export const MAX_STRATEGIST_MESSAGE = 4_000;
 
 /**
+ * Sent with meeting-room turns. The reply is spoken by a voice, so it has to
+ * sound like a colleague in a meeting rather than read like a report.
+ */
+const MEETING_STYLE = [
+  "Conversation mode: live voice meeting with the business owner. Your reply will be read aloud.",
+  "Speak in short, natural sentences, like a sharp colleague in a meeting.",
+  "No markdown, headings, bullet points, tables, links or emoji. Say numbers the way a person would.",
+  "Keep each reply under about 120 words unless the owner asks for detail, and end with a short question when it helps the meeting move on.",
+].join(" ");
+
+/**
  * Everything the strategist is allowed to know about a workspace, assembled
  * from data the platform already holds. Deliberately aggregate-only: no
  * customer names, contact details, or individual ledger rows leave the
  * platform, matching the existing business-research boundary.
  */
-async function buildContext(workspaceId: string) {
+export async function buildContext(workspaceId: string) {
   const [profile, workspaceName, financials, analytics, agents, analyses] = await Promise.all([
     getCompanyProfile(workspaceId),
     getWorkspaceName(workspaceId),
@@ -73,6 +84,8 @@ export async function askStrategist(input: {
   workspaceId: string;
   messages: BotMessage[];
   allowWebSearch?: boolean;
+  /** "meeting": the reply is read aloud in the meeting room. */
+  style?: "chat" | "meeting";
 }): Promise<StrategistAnswer> {
   const messages = input.messages
     .filter((message) => message.content.trim().length > 0)
@@ -87,7 +100,9 @@ export async function askStrategist(input: {
     messages,
     businessContext: context.businessContext,
     financialSummary: context.financialSummary,
-    operationsSummary: context.operationsSummary,
+    operationsSummary: input.style === "meeting"
+      ? `${context.operationsSummary}\n\n${MEETING_STYLE}`
+      : context.operationsSummary,
     allowWebSearch: input.allowWebSearch,
   });
 }

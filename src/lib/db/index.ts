@@ -493,6 +493,16 @@ create table if not exists social_connections (
   updated_at timestamptz not null default now(),
   unique (workspace_id, provider, provider_account_id)
 );
+-- Each client chooses, per account, whether the bot answers its DMs.
+alter table social_connections add column if not exists auto_reply_enabled boolean not null default false;
+-- Meta's data deletion callback: one row per request, looked up by the
+-- confirmation code Meta shows the person.
+create table if not exists meta_data_deletion_requests (
+  confirmation_code text primary key,
+  meta_user_id text not null,
+  connections_removed integer not null default 0,
+  created_at timestamptz not null default now()
+);
 create unique index if not exists social_connections_id_ws_unique
   on social_connections (id,workspace_id);
 create index if not exists social_connections_ws_idx
@@ -710,8 +720,9 @@ do $$ begin
   alter table agents add constraint agents_status_check check (status in ('active','draft','paused'));
 exception when duplicate_object then null; end $$;
 do $$ begin
-  alter table conversations add constraint conversations_channel_check check (channel in ('voice','chat','sms','whatsapp'));
-exception when duplicate_object then null; end $$;
+  alter table conversations drop constraint if exists conversations_channel_check;
+  alter table conversations add constraint conversations_channel_check check (channel in ('voice','chat','sms','whatsapp','instagram','messenger'));
+end $$;
 do $$ begin
   alter table conversations add constraint conversations_inbox_status_check check (inbox_status in ('ai_active','needs_human','human_active','resolved'));
 exception when duplicate_object then null; end $$;
@@ -732,8 +743,9 @@ do $$ begin
   alter table conversations add constraint conversations_state_version_check check (state_version >= 0);
 exception when duplicate_object then null; end $$;
 do $$ begin
-  alter table conversation_messages add constraint conversation_messages_channel_check check (channel in ('voice','chat','sms','whatsapp'));
-exception when duplicate_object then null; end $$;
+  alter table conversation_messages drop constraint if exists conversation_messages_channel_check;
+  alter table conversation_messages add constraint conversation_messages_channel_check check (channel in ('voice','chat','sms','whatsapp','instagram','messenger'));
+end $$;
 do $$ begin
   alter table conversation_messages add constraint conversation_messages_direction_check check (direction in ('inbound','outbound','internal'));
 exception when duplicate_object then null; end $$;
@@ -1030,6 +1042,7 @@ alter table conversation_reads enable row level security;
 alter table inbox_notifications enable row level security;
 alter table strategist_messages enable row level security;
 alter table social_connections enable row level security;
+alter table meta_data_deletion_requests enable row level security;
 alter table social_posts enable row level security;
 alter table social_post_targets enable row level security;
 alter table strategist_automation_settings enable row level security;

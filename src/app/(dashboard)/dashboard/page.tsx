@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Phone, MessageSquare } from "lucide-react";
+import { Phone, MessageSquare, AtSign, MessageCircle } from "lucide-react";
 import { Topbar } from "@/components/dashboard/topbar";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { SystemStatus } from "@/components/dashboard/system-status";
@@ -17,6 +17,8 @@ const channelIcon = {
   chat: MessageSquare,
   sms: MessageSquare,
   whatsapp: MessageSquare,
+  instagram: AtSign,
+  messenger: MessageCircle,
 } as const;
 
 export const dynamic = "force-dynamic";

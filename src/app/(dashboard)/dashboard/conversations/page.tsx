@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 type InboxView = InboxFilters["view"];
 
 const validViews = new Set<InboxView>(["all", "needs_human", "mine", "unassigned", "resolved"]);
-const validChannels = new Set(["", "voice", "chat", "sms", "whatsapp"]);
+const validChannels = new Set(["", "voice", "chat", "sms", "whatsapp", "instagram", "messenger"]);
 const validPriorities = new Set(["", "low", "normal", "high", "urgent"]);
 
 export default async function ConversationsPage({

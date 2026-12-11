@@ -73,6 +73,10 @@ export function PlanSwitcher({ currentPlanId, botRequestId }: { currentPlanId: s
                 <li className="flex items-center gap-1.5">
                   <Check className="size-3 text-primary" /> {plan.limits.chatConversations}
                 </li>
+                <li className="flex items-center gap-1.5 font-medium text-foreground">
+                  <Check className="size-3 text-primary" />
+                  {plan.id === "starter" ? "Answers your customers" : "Customers + Business AI"}
+                </li>
               </ul>
               <Button
                 className="mt-4 w-full"

@@ -791,6 +791,128 @@ async def twilio_media(websocket: WebSocket) -> None:
             turn_task.cancel()
 
 
+class AssistantMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=16_000)
+
+
+class AssistantTool(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    description: str = Field(min_length=1, max_length=1_000)
+    parameters: dict[str, Any]
+
+
+class AssistantRequest(BaseModel):
+    """One turn of the dashboard Business AI (the orb).
+
+    The website decides which tools exist (a client's own records, or the
+    platform admin's) and runs them itself; this service only chooses.
+    """
+
+    system: str = Field(min_length=1, max_length=60_000)
+    messages: list[AssistantMessage] = Field(min_length=1, max_length=60)
+    tools: list[AssistantTool] = Field(default_factory=list, max_length=40)
+    voice: bool = False
+
+
+class AssistantAction(BaseModel):
+    name: str
+    arguments: dict[str, Any]
+
+
+class AssistantResponse(BaseModel):
+    reply: str
+    action: Optional[AssistantAction] = None
+    model: str
+
+
+def assistant_model() -> tuple[str, str, str]:
+    """(base_url, api_key, model) for the assistant, or raise 503."""
+    gateway_key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    override = os.getenv("VOX_ASSISTANT_MODEL", "").strip()
+    if gateway_key:
+        base_url = os.getenv("VOX_AI_BASE_URL", "").strip() or "https://ai-gateway.vercel.sh/v1"
+        return base_url.rstrip("/"), gateway_key, override or os.getenv("VOX_MODEL", "").strip() or "anthropic/claude-haiku-4-5"
+    if openai_key:
+        base_url = os.getenv("VOX_OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+        return base_url.rstrip("/"), openai_key, override or os.getenv("VOX_OPENAI_MODEL", "").strip() or "gpt-4.1-mini"
+    raise HTTPException(status_code=503, detail="No AI provider key is configured for the assistant")
+
+
+@app.post("/v1/assistant", response_model=AssistantResponse)
+async def assistant(
+    req: AssistantRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> AssistantResponse:
+    authorize(authorization)
+    base_url, api_key, model = assistant_model()
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": req.system},
+            *[m.model_dump() for m in req.messages],
+        ],
+        "temperature": 0.4,
+        "max_tokens": 400 if req.voice else 1_000,
+    }
+    if req.tools:
+        payload["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                },
+            }
+            for tool in req.tools
+        ]
+    try:
+        response = await http_client.post(
+            f"{base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json=payload,
+            timeout=60.0,
+        )
+    except httpx.HTTPError as error:
+        logger.warning("Assistant provider unreachable: %s", error)
+        raise HTTPException(status_code=502, detail="Assistant provider unreachable") from error
+    if response.status_code >= 400:
+        logger.warning(
+            "Assistant provider returned status %s: %s",
+            response.status_code,
+            response.text[:500],
+        )
+        raise HTTPException(status_code=502, detail="Assistant provider request failed")
+    try:
+        message = response.json()["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise HTTPException(status_code=502, detail="Assistant provider returned an invalid reply") from error
+
+    allowed = {tool.name for tool in req.tools}
+    text = (message.get("content") or "").strip()
+    for call in message.get("tool_calls") or []:
+        function = call.get("function") or {}
+        name = function.get("name")
+        if name not in allowed:
+            continue
+        try:
+            arguments = json.loads(function.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        return AssistantResponse(
+            reply=text,
+            action=AssistantAction(name=name, arguments=arguments),
+            model=model,
+        )
+    if not text:
+        raise HTTPException(status_code=502, detail="Assistant returned an empty reply")
+    return AssistantResponse(reply=text, model=model)
+
+
 @app.post("/v1/reply", response_model=ReplyResponse)
 async def reply(req: ReplyRequest, authorization: Optional[str] = Header(default=None)) -> ReplyResponse:
     authorize(authorization)

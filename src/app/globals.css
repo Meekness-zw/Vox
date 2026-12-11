@@ -25,6 +25,16 @@
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
 
+  /* Brand: black + white, with one bright signal colour for accents.
+     Lime reads on black and as a fill under black text; never use it as
+     text on white, where its contrast is too low. */
+  --signal: #c8f24a;
+  --signal-foreground: #0a0a0a;
+  --ink: #0a0a0a;
+  --canvas: #e6e6e6;
+  /* Hero blue, matched to the tick in the Auvryx mark. */
+  --cobalt: #1f57d6;
+
   --success: #16a34a;
   --warning: #d97706;
   --danger: #dc2626;
@@ -183,6 +193,11 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-signal: var(--signal);
+  --color-signal-foreground: var(--signal-foreground);
+  --color-ink: var(--ink);
+  --color-canvas: var(--canvas);
+  --color-cobalt: var(--cobalt);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
@@ -193,7 +208,7 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 0.25rem);
   --radius-sm: calc(var(--radius) - 0.4rem);
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-sora), var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --color-chart-scale-pattern-color: var(----chart-scale-pattern-color);
   --color-chart-scale-05: var(----chart-scale-05);
   --color-chart-scale-04: var(----chart-scale-04);
@@ -239,10 +254,6 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-* {
-  border-color: var(--border);
-}
-
 body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -260,6 +271,57 @@ body {
   text-wrap: balance;
 }
 
+/* Hero card: cobalt with soft diagonal streaks of light, and a cut top-right
+   corner. Applied to the background layer only, so the robot can overflow. */
+.hero-cobalt {
+  background:
+    linear-gradient(118deg, transparent 38%, rgb(255 255 255 / 0.10) 47%, transparent 55%),
+    linear-gradient(118deg, transparent 58%, rgb(255 255 255 / 0.07) 64%, transparent 70%),
+    radial-gradient(120% 90% at 0% 100%, rgb(10 30 110 / 0.35), transparent 60%),
+    linear-gradient(165deg, #2461e6 0%, var(--cobalt) 45%, #1a4cc4 100%);
+  --chamfer: 3.5rem;
+  clip-path: polygon(0 0, calc(100% - var(--chamfer)) 0, 100% var(--chamfer), 100% 100%, 0 100%);
+}
+
+@media (min-width: 1024px) {
+  .hero-cobalt { --chamfer: 11rem; }
+}
+
+/* The hero's voice orb: a glassy sphere lit from the top left, with a lime
+   glow pooling at its base. Pure CSS so it costs no image request. */
+.voice-orb {
+  background:
+    radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.95) 0 4%, transparent 18%),
+    radial-gradient(circle at 50% 85%, color-mix(in srgb, var(--signal) 85%, transparent) 0, transparent 45%),
+    radial-gradient(circle at 40% 35%, #f4f4f2 0, #b9b9b6 38%, #3a3a38 72%, #0d0d0d 100%);
+  box-shadow:
+    inset -24px -32px 64px rgb(0 0 0 / 0.55),
+    inset 18px 22px 40px rgb(255 255 255 / 0.25),
+    0 40px 120px -20px color-mix(in srgb, var(--signal) 45%, transparent);
+}
+
+@keyframes orb-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14px); }
+}
+
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ring-out {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-safe-anim { animation: none !important; }
+}
+
 @keyframes vox-pulse {
   0%, 100% { transform: scaleY(0.4); opacity: 0.6; }
   50% { transform: scaleY(1); opacity: 1; }
@@ -275,4 +337,294 @@ body {
   html {
     @apply font-sans;
   }
+  /* Headings: Sora SemiBold. Sora is only loaded at 600, so every heading
+     renders semibold whatever weight class it carries. */
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    font-weight: 600;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   Glass. In the components layer so Tailwind utilities (position, size,
+   rounding) still win when used alongside these classes.
+---------------------------------------------------------------------------- */
+@layer components {
+  /* Frosted panel for light surfaces. */
+  .glass {
+    background: linear-gradient(160deg, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.42));
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgb(255 255 255 / 0.7);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.9),
+      0 1px 2px rgb(16 24 64 / 0.04),
+      0 18px 40px -22px rgb(16 24 64 / 0.28);
+  }
+
+  /* Smoked glass for dark surfaces: mostly opaque, with a lit top edge. */
+  .glass-dark {
+    background: linear-gradient(160deg, rgb(38 38 42 / 0.9), rgb(10 10 12 / 0.86));
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    backdrop-filter: blur(22px) saturate(150%);
+    border: 1px solid rgb(255 255 255 / 0.1);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      0 24px 50px -24px rgb(0 0 0 / 0.55);
+  }
+
+  /* Liquid glass buttons: a clear body with a bright rim, a soft inner glow,
+     a specular highlight across the top, and a shine that sweeps on hover. */
+  .liquid-glass,
+  .liquid-glass-dark,
+  .liquid-glass-lime {
+    position: relative;
+    isolation: isolate;
+    -webkit-backdrop-filter: blur(14px) saturate(180%);
+    backdrop-filter: blur(14px) saturate(180%);
+    transition:
+      transform 250ms cubic-bezier(0.2, 0.8, 0.3, 1),
+      box-shadow 250ms ease,
+      background-color 250ms ease;
+  }
+
+  .liquid-glass {
+    color: var(--ink);
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.38));
+    border: 1px solid rgb(255 255 255 / 0.75);
+    box-shadow:
+      inset 0 1px 1px rgb(255 255 255 / 0.95),
+      inset 0 -2px 6px rgb(255 255 255 / 0.35),
+      inset 0 0 14px rgb(255 255 255 / 0.25),
+      0 10px 28px -10px rgb(16 24 64 / 0.35);
+  }
+
+  .liquid-glass-dark {
+    color: #fff;
+    background: linear-gradient(180deg, rgb(52 52 58 / 0.92), rgb(8 8 10 / 0.88));
+    border: 1px solid rgb(255 255 255 / 0.16);
+    box-shadow:
+      inset 0 1px 1px rgb(255 255 255 / 0.35),
+      inset 0 -2px 6px rgb(255 255 255 / 0.06),
+      0 10px 28px -10px rgb(0 0 0 / 0.55);
+  }
+
+  .liquid-glass-lime {
+    color: var(--signal-foreground);
+    background: linear-gradient(180deg, rgb(226 255 140 / 0.95), rgb(190 236 56 / 0.85));
+    border: 1px solid rgb(255 255 255 / 0.65);
+    box-shadow:
+      inset 0 1px 1px rgb(255 255 255 / 0.9),
+      inset 0 -2px 6px rgb(120 160 10 / 0.25),
+      0 10px 28px -10px rgb(120 170 0 / 0.55);
+  }
+
+  /* Specular highlight across the top half */
+  .liquid-glass::before,
+  .liquid-glass-dark::before,
+  .liquid-glass-lime::before {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    z-index: -1;
+    border-radius: inherit;
+    background: radial-gradient(120% 70% at 50% -20%, rgb(255 255 255 / 0.75), transparent 60%);
+    pointer-events: none;
+  }
+
+  .liquid-glass-dark::before {
+    background: radial-gradient(120% 70% at 50% -20%, rgb(255 255 255 / 0.22), transparent 60%);
+  }
+
+  /* Shine that sweeps across on hover */
+  .liquid-glass::after,
+  .liquid-glass-dark::after,
+  .liquid-glass-lime::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.5) 50%, transparent 65%);
+    background-size: 250% 100%;
+    background-position: 160% 0;
+    transition: background-position 700ms ease;
+    pointer-events: none;
+  }
+
+  .liquid-glass-dark::after {
+    background-image: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.18) 50%, transparent 65%);
+  }
+
+  .liquid-glass:hover,
+  .liquid-glass-dark:hover,
+  .liquid-glass-lime:hover {
+    transform: translateY(-1px) scale(1.02);
+  }
+
+  .liquid-glass:hover::after,
+  .liquid-glass-dark:hover::after,
+  .liquid-glass-lime:hover::after {
+    background-position: -60% 0;
+  }
+
+  .liquid-glass:active,
+  .liquid-glass-dark:active,
+  .liquid-glass-lime:active {
+    transform: scale(0.98);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .liquid-glass,
+    .liquid-glass-dark,
+    .liquid-glass-lime,
+    .liquid-glass::after,
+    .liquid-glass-dark::after,
+    .liquid-glass-lime::after {
+      transition: none;
+    }
+  }
+
+  /* Water: a ripple layer clipped to the button's shape. Each drop is a ring
+     that magnifies and brightens what is under it as it spreads, like light
+     bending through a ripple on the surface of water. */
+  .liquid-pool {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .liquid-drop {
+    position: absolute;
+    border-radius: 9999px;
+    transform: translate(-50%, -50%) scale(0);
+    background: radial-gradient(
+      circle,
+      rgb(255 255 255 / 0) 0 46%,
+      rgb(255 255 255 / 0.55) 56%,
+      rgb(255 255 255 / 0.15) 63%,
+      rgb(255 255 255 / 0) 70%
+    );
+    -webkit-backdrop-filter: blur(1.5px) brightness(1.18) saturate(140%);
+    backdrop-filter: blur(1.5px) brightness(1.18) saturate(140%);
+    -webkit-mask: radial-gradient(circle, transparent 0 42%, #000 54%, #000 62%, transparent 72%);
+    mask: radial-gradient(circle, transparent 0 42%, #000 54%, #000 62%, transparent 72%);
+    animation: liquid-drop 900ms cubic-bezier(0.2, 0.7, 0.25, 1) forwards;
+  }
+
+  .liquid-glass-dark .liquid-drop {
+    background: radial-gradient(
+      circle,
+      rgb(255 255 255 / 0) 0 46%,
+      rgb(255 255 255 / 0.3) 56%,
+      rgb(200 242 74 / 0.18) 63%,
+      rgb(255 255 255 / 0) 70%
+    );
+  }
+
+  /* Wobble: the button settles like a drop of water after the press. */
+  .liquid-glass.liquid-wobble,
+  .liquid-glass-dark.liquid-wobble,
+  .liquid-glass-lime.liquid-wobble {
+    animation: liquid-wobble 650ms cubic-bezier(0.3, 0.7, 0.4, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .liquid-pool { display: none; }
+    .liquid-glass.liquid-wobble,
+    .liquid-glass-dark.liquid-wobble,
+    .liquid-glass-lime.liquid-wobble { animation: none; }
+  }
+}
+
+@keyframes liquid-drop {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 1; }
+  70% { opacity: 0.85; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+}
+
+@keyframes liquid-wobble {
+  0% { transform: scale(1, 1); }
+  20% { transform: scale(1.06, 0.92); }
+  40% { transform: scale(0.96, 1.05); }
+  60% { transform: scale(1.02, 0.98); }
+  80% { transform: scale(0.995, 1.005); }
+  100% { transform: scale(1, 1); }
+}
+
+/* Smooth scrolling to sections (anchor links like /#how-it-works). Sections
+   with an id stop clear of the floating nav. */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+[id] { scroll-margin-top: 6rem; }
+
+/* ----------------------------------------------------------------------------
+   App glass: the dashboards and sign-in pages share the home page's feel. The
+   surface tokens are scoped to the app shell, so every card, panel, field and
+   table inside picks up frosted glass without each one being rewritten.
+---------------------------------------------------------------------------- */
+.app-glass {
+  --radius: 1rem;
+  --background: rgb(255 255 255 / 0.55);
+  --card: rgb(255 255 255 / 0.62);
+  --popover: rgb(255 255 255 / 0.92);
+  --muted: rgb(255 255 255 / 0.55);
+  --accent: rgb(255 255 255 / 0.75);
+  --border: rgb(10 10 10 / 0.08);
+  --input: rgb(10 10 10 / 0.1);
+  --primary: var(--ink);
+  --ring: color-mix(in srgb, var(--cobalt) 55%, transparent);
+}
+
+.app-glass .bg-card,
+.app-glass .bg-background {
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  backdrop-filter: blur(20px) saturate(165%);
+}
+
+/* The dashboard AI orb: a glass sphere with liquid colour swirling inside.
+   Swirls faster while the AI thinks or speaks. */
+.liquid-orb {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: #0b1840;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.35),
+    inset -10px -14px 28px rgb(0 0 0 / 0.45),
+    0 14px 44px -10px color-mix(in srgb, var(--signal) 60%, transparent),
+    0 6px 18px -6px rgb(23 77 197 / 0.55);
+}
+.liquid-orb::before {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  z-index: -1;
+  background: conic-gradient(from 0deg, var(--signal), #2f6bff, #8b6dff, #22d3ee, var(--signal));
+  filter: blur(12px);
+  opacity: 0.95;
+  animation: liquid-spin 7s linear infinite, liquid-wobble 5s ease-in-out infinite;
+}
+.liquid-orb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 32% 24%, rgb(255 255 255 / 0.9) 0 5%, transparent 24%),
+    radial-gradient(circle at 70% 82%, rgb(0 0 0 / 0.35), transparent 55%);
+}
+.liquid-orb[data-state="thinking"]::before { animation-duration: 3s, 2.4s; }
+.liquid-orb[data-state="speaking"]::before { animation-duration: 1.8s, 1.2s; }
+@keyframes liquid-spin { to { transform: rotate(360deg); } }
+@keyframes liquid-wobble {
+  0%, 100% { border-radius: 42% 58% 55% 45% / 48% 42% 58% 52%; }
+  50% { border-radius: 58% 42% 45% 55% / 55% 58% 42% 45%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .liquid-orb::before { animation: none; }
 }

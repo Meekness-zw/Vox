@@ -9,6 +9,8 @@ import { StrategistChat } from "@/components/dashboard/strategist-chat";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { getBookkeepingSummary, listBookkeepingEntries, listBusinessAnalyses } from "@/lib/business-operations";
 import { currencyFractionDigits, formatMinorMoney } from "@/lib/currency";
+import { workspaceHasBusinessAi } from "@/lib/entitlements";
+import { BusinessAiLocked } from "@/components/dashboard/business-ai-locked";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -16,6 +18,9 @@ export const maxDuration = 120;
 export default async function BusinessCopilotPage() {
   const session = await requireSession();
   if (!["Owner", "Admin", "Bookkeeper"].includes(session.role ?? "")) redirect("/dashboard");
+  if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
+    return <BusinessAiLocked title="Business Copilot" what="Business Copilot keeps your books, tracks cash and writes business analyses." />;
+  }
   const [summary, entries, analyses] = await Promise.all([
     getBookkeepingSummary(session.workspaceId),
     listBookkeepingEntries(session.workspaceId),

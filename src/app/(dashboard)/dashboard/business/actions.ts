@@ -12,6 +12,7 @@ import {
 import { formatMinorMoney, majorToMinor } from "@/lib/currency";
 import { getCompanyProfile, getWorkspaceName } from "@/lib/repository";
 import { requestBusinessAnalysis } from "@/lib/python-bot";
+import { requireBusinessAi } from "@/lib/entitlements";
 
 export type BusinessActionState = { ok?: boolean; error?: string; message?: string; nextId?: string };
 
@@ -21,6 +22,7 @@ export async function recordTransactionAction(
 ): Promise<BusinessActionState> {
   try {
     const session = await requireFinancialManager();
+    await requireBusinessAi(session);
     const direction = String(formData.get("direction") ?? "") as "income" | "expense";
     const amount = Number(formData.get("amount") ?? 0);
     const entryDate = String(formData.get("entryDate") ?? "");
@@ -62,6 +64,7 @@ export async function updateAccountingCurrencyAction(
 ): Promise<BusinessActionState> {
   try {
     const session = await requireFinancialManager();
+    await requireBusinessAi(session);
     const currency = String(formData.get("currency") ?? "").trim().toUpperCase();
     await updateAccountingCurrency({
       workspaceId: session.workspaceId,
@@ -81,6 +84,7 @@ export async function generateBusinessAnalysisAction(
 ): Promise<BusinessActionState> {
   try {
     const session = await requireFinancialManager();
+    await requireBusinessAi(session);
     const kind = String(formData.get("kind") ?? "") as "swot" | "sales_research";
     const query = String(formData.get("query") ?? "").trim();
     if (!['swot', 'sales_research'].includes(kind)) return { error: "Choose a valid analysis type." };

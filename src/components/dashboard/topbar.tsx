@@ -32,10 +32,10 @@ export async function Topbar({
     : 0;
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6">
+    <header className="glass sticky top-3 z-30 mx-3 mt-3 flex h-16 items-center justify-between rounded-full pl-6 pr-3 sm:mx-4 lg:ml-0">
       <h1 className="text-lg font-semibold">{title}</h1>
       <div className="flex items-center gap-3">
-        {showSearch && <form action="/dashboard/conversations" method="get" role="search" className="hidden items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm focus-within:ring-2 focus-within:ring-ring sm:flex">
+        {showSearch && <form action="/dashboard/conversations" method="get" role="search" className="hidden items-center gap-2 rounded-full border border-white/70 bg-white/60 px-4 py-2 text-sm focus-within:ring-2 focus-within:ring-ring sm:flex">
           <Search className="size-4 text-muted-foreground" aria-hidden="true" />
           <label htmlFor="conversation-search" className="sr-only">Search conversations</label>
           <input
@@ -52,7 +52,7 @@ export async function Topbar({
           href="/dashboard/conversations?view=all"
           aria-label={`View Team Inbox${unreadNotifications ? `, ${unreadNotifications} unread notification${unreadNotifications === 1 ? "" : "s"}` : ""}`}
           title="Team Inbox notifications"
-          className="relative flex size-9 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-foreground"
+          className="liquid-glass relative flex size-10 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
         >
           <Bell className="size-4" aria-hidden="true" />
           {unreadNotifications > 0 && (
@@ -65,7 +65,7 @@ export async function Topbar({
           href="/dashboard/settings"
           aria-label={`Open account settings for ${session.name || session.email}`}
           title={session.name || session.email}
-          className="flex size-9 items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground ring-offset-background hover:ring-2 hover:ring-ring hover:ring-offset-2"
+          className="liquid-glass-dark flex size-10 items-center justify-center rounded-full text-sm font-medium"
         >
           {userInitials}
         </Link>

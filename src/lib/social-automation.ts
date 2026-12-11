@@ -1,5 +1,6 @@
 import { sql } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "@/lib/token-crypto";
+import { BUSINESS_AI_PLAN_IDS, PAID_STATUS_IDS } from "@/lib/entitlements";
 
 export type SocialProvider = "facebook" | "instagram" | "linkedin" | "x" | "tiktok";
 export type SocialConnection = {
@@ -9,6 +10,10 @@ export type SocialConnection = {
   accountName: string;
   status: "active" | "expired" | "revoked" | "error";
   autoPublishEnabled: boolean;
+  /** The client switched on bot replies to this account's DMs. */
+  autoReplyEnabled: boolean;
+  /** Meta is delivering this account's messages to Auvryx. */
+  messagingReady: boolean;
   updatedAt: string;
 };
 export type SocialPost = {
@@ -54,7 +59,7 @@ export function zonedLocalDateTimeToIso(local: string, timeZone: string) {
 export async function listSocialConnections(workspaceId: string): Promise<SocialConnection[]> {
   if (!sql) return [];
   const rows = await sql`
-    select id,provider,account_type,account_name,status,auto_publish_enabled,updated_at
+    select id,provider,account_type,account_name,status,auto_publish_enabled,auto_reply_enabled,metadata,updated_at
     from social_connections where workspace_id=${workspaceId}
     order by provider,account_name
   `;
@@ -62,8 +67,19 @@ export async function listSocialConnections(workspaceId: string): Promise<Social
     id: String(row.id), provider: row.provider as SocialProvider,
     accountType: String(row.account_type), accountName: String(row.account_name),
     status: row.status as SocialConnection["status"],
-    autoPublishEnabled: Boolean(row.auto_publish_enabled), updatedAt: iso(row.updated_at),
+    autoPublishEnabled: Boolean(row.auto_publish_enabled),
+    autoReplyEnabled: Boolean(row.auto_reply_enabled),
+    messagingReady: Boolean((row.metadata as { messagingSubscribed?: boolean } | null)?.messagingSubscribed),
+    updatedAt: iso(row.updated_at),
   }));
+}
+
+/** The client turns bot replies to an account's DMs on or off. */
+export async function setSocialAutoReply(workspaceId: string, connectionId: string, enabled: boolean) {
+  if (!sql) throw new Error("Database is required for social connections.");
+  const rows = await sql`update social_connections set auto_reply_enabled=${enabled},updated_at=now()
+    where id=${connectionId} and workspace_id=${workspaceId} and status='active' returning id`;
+  if (!rows.length) throw new Error("That account is no longer connected.");
 }
 
 export async function listSocialPosts(workspaceId: string, limit = 100): Promise<SocialPost[]> {
@@ -239,6 +255,10 @@ export async function runDueSocialPosts(batchSize = 10) {
     const due = await tx`
       select p.id,p.workspace_id from social_posts p
       join strategist_automation_settings s on s.workspace_id=p.workspace_id and s.enabled=true
+      -- Scheduled posting is part of the Business AI. Posts of a workspace
+      -- that drops to Starter wait, and go out again if it upgrades.
+      join workspaces w on w.id=p.workspace_id
+        and w.plan = any(${BUSINESS_AI_PLAN_IDS}) and w.subscription_status = any(${PAID_STATUS_IDS})
       where p.status='scheduled' and p.scheduled_at<=now()
         and (p.claimed_at is null or p.claimed_at<now()-interval '15 minutes')
       order by p.scheduled_at for update of p skip locked limit ${Math.min(25, Math.max(1, batchSize))}

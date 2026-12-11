@@ -952,6 +952,17 @@ export async function updateAdminAgentState(input: {
 
 /* ---- subscriptions, clients & company profiles -------------------------- */
 
+/**
+ * A client has "paid for a bot" once one of their bots is switched on and its
+ * billing is paid (past-due keeps access while payment is retried).
+ */
+export async function workspaceHasLiveBot(workspaceId: string): Promise<boolean> {
+  if (!sql) return workspaceId === "ws_demo";
+  const rows = await sql`select 1 from agents where workspace_id=${workspaceId}
+    and status='active' and billing_status in ('paid','past_due') limit 1`;
+  return rows.length > 0;
+}
+
 export async function getWorkspaceSubscription(workspaceId: string): Promise<{
   plan: string;
   status: SubscriptionStatus;
@@ -976,7 +987,7 @@ export async function getWorkspaceUsage(workspaceId: string, since: string) {
       coalesce((select ceil(sum(duration_sec) / 60.0)::int from conversations
         where workspace_id=${workspaceId} and channel='voice' and started_at >= ${since}), 0) voice_minutes,
       coalesce((select count(*)::int from conversations
-        where workspace_id=${workspaceId} and channel in ('chat','whatsapp','sms') and started_at >= ${since}), 0) chat_conversations,
+        where workspace_id=${workspaceId} and channel in ('chat','whatsapp','sms','instagram','messenger') and started_at >= ${since}), 0) chat_conversations,
       coalesce((select count(*)::int from agents where workspace_id=${workspaceId}), 0) agents
   `;
   return {

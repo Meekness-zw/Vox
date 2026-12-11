@@ -1,0 +1,45 @@
+/** Who the orb is talking to. */
+export type AssistantMode = "client" | "admin";
+
+export type AssistantContext = {
+  mode: AssistantMode;
+  /** The signed-in person's own workspace. */
+  workspaceId: string;
+  userId: string;
+  email: string;
+  name: string;
+  role: string;
+};
+
+/** A record the AI pulled up, shown as a card the user can open. */
+export type AssistantCard = { title: string; subtitle?: string; href?: string };
+
+export type ToolResult = {
+  /** What the AI is told. Keep it small: it goes to the AI provider. */
+  data: unknown;
+  /** What the user sees. */
+  cards?: AssistantCard[];
+};
+
+export type AssistantTool = {
+  name: string;
+  description: string;
+  /** JSON schema for the arguments. */
+  parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  /** "write" tools never run until the user confirms. */
+  kind: "read" | "write";
+  run: (ctx: AssistantContext, args: Record<string, unknown>) => Promise<ToolResult>;
+  /**
+   * For write tools: check the arguments and say, in plain words, exactly
+   * what will happen. Throws if the request is invalid.
+   */
+  describe?: (ctx: AssistantContext, args: Record<string, unknown>) => Promise<string>;
+};
+
+export type AssistantPending = { token: string; summary: string };
+
+export type AssistantReply = {
+  reply: string;
+  cards: AssistantCard[];
+  pending?: AssistantPending;
+};

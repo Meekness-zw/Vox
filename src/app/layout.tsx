@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Sora } from "next/font/google";
+import { LiquidRipple } from "@/components/liquid-ripple";
 import "./globals.css";
 
-// Geist for interface text and Geist Mono for figures: one family, so the
-// dashboard's tables, numbers and labels stay legible at small sizes and the
-// two faces share metrics instead of clashing.
+// Type system: Sora SemiBold for headings, Geist for body and interface text,
+// and Geist Mono for small labels and figures.
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
@@ -16,13 +16,20 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const sora = Sora({
+  variable: "--font-sora",
+  subsets: ["latin"],
+  weight: ["600"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: {
-    default: "Auvryx — AI Voice & Chat Agents",
+    default: "Auvryx · AI that answers your customers and helps run your business",
     template: "%s · Auvryx",
   },
   description:
-    "AI voice and chat agents that answer calls, reply to messages, book appointments, and support Twilio SMS — 24/7.",
+    "Auvryx answers your calls, chat, WhatsApp and SMS 24/7 and books appointments. From Growth up, it becomes a Business AI: bookkeeping, invoices, marketing and meetings with your AI.",
   // Tab and home-screen icons come from ./icon.png and ./apple-icon.png via
   // Next's file convention. The raw symbol is not used directly: it is 243x147,
   // so browsers would squash it, and its black mark vanishes on a dark tab.
@@ -36,9 +43,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${sora.variable} h-full antialiased`}
+      // Lets Next turn smooth scrolling off during route changes, so only
+      // in-page jumps to a section glide.
+      data-scroll-behavior="smooth"
     >
       <body suppressHydrationWarning className="min-h-full flex flex-col">
+        <LiquidRipple />
         {children}
       </body>
     </html>

@@ -39,7 +39,7 @@ const serverSupportsVoice = () => true;
 export function VoiceAgent({
   agentId = "ag_front_desk",
   agentName = "Micheal",
-  agentVoice = "Micheal — calm, professional",
+  agentVoice = "Micheal, calm and professional",
   greeting = "Thanks for calling Bright Smile Dental, this is Micheal. How can I help you today?",
 }: {
   agentId?: string;
@@ -371,7 +371,7 @@ export function VoiceAgent({
         <AlertCircle className="size-8 text-warning" />
         <p className="font-medium">Voice isn&apos;t supported in this browser</p>
         <p className="max-w-xs text-sm text-muted-foreground">
-          Try Chrome, Edge, or Safari for the talk-to-the-agent demo — or use the
+          Try Chrome, Edge, or Safari for the talk-to-the-agent demo, or use the
           Chat tab, which works everywhere.
         </p>
       </div>
@@ -423,7 +423,7 @@ export function VoiceAgent({
         {turns.length === 0 && !active && (
           <div className="flex h-full flex-col items-center justify-center text-center text-sm text-muted-foreground">
             <p className="max-w-xs">
-              Start a call and just talk — ask about hours, pricing, insurance,
+              Start a call and just talk. Ask about hours, pricing, insurance,
               or book an appointment. {agentName} answers out loud.
             </p>
           </div>

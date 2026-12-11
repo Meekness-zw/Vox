@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { requireWorkspaceManager } from "@/lib/auth/session-cookies";
 import {
   approveAndSchedulePost, cancelSocialPost, createSocialPost,
-  disconnectSocialConnection, saveAutomationSettings, zonedLocalDateTimeToIso,
+  disconnectSocialConnection, saveAutomationSettings, setSocialAutoReply, zonedLocalDateTimeToIso,
 } from "@/lib/social-automation";
+import { requireBusinessAi } from "@/lib/entitlements";
 
 export type GrowthActionState = { ok?: string; error?: string };
 const path = "/dashboard/strategy";
@@ -17,6 +18,7 @@ function failure(error: unknown): GrowthActionState {
 export async function createPostAction(_: GrowthActionState, formData: FormData): Promise<GrowthActionState> {
   try {
     const session = await requireWorkspaceManager();
+    await requireBusinessAi(session);
     await createSocialPost({
       workspaceId: session.workspaceId, userId: session.userId,
       title: String(formData.get("title") ?? ""), content: String(formData.get("content") ?? ""),
@@ -32,6 +34,7 @@ export async function createPostAction(_: GrowthActionState, formData: FormData)
 export async function schedulePostAction(_: GrowthActionState, formData: FormData): Promise<GrowthActionState> {
   try {
     const session = await requireWorkspaceManager();
+    await requireBusinessAi(session);
     const timezone = String(formData.get("timezone") ?? "Africa/Harare");
     const scheduledAt = zonedLocalDateTimeToIso(String(formData.get("scheduledLocal") ?? ""), timezone);
     await approveAndSchedulePost({
@@ -46,6 +49,7 @@ export async function schedulePostAction(_: GrowthActionState, formData: FormDat
 export async function settingsAction(_: GrowthActionState, formData: FormData): Promise<GrowthActionState> {
   try {
     const session = await requireWorkspaceManager();
+    await requireBusinessAi(session);
     await saveAutomationSettings({
       workspaceId: session.workspaceId, userId: session.userId,
       enabled: formData.get("enabled") === "on",
@@ -68,4 +72,15 @@ export async function disconnectSocialAction(formData: FormData) {
   const session = await requireWorkspaceManager();
   await disconnectSocialConnection(session.workspaceId, String(formData.get("connectionId") ?? ""));
   revalidatePath(path);
+}
+
+export async function autoReplyAction(_: GrowthActionState, formData: FormData): Promise<GrowthActionState> {
+  try {
+    const session = await requireWorkspaceManager();
+    await requireBusinessAi(session);
+    const enabled = formData.get("enabled") === "on";
+    await setSocialAutoReply(session.workspaceId, String(formData.get("connectionId") ?? ""), enabled);
+    revalidatePath(path);
+    return { ok: enabled ? "Your assistant now answers messages on this account." : "Message replies turned off for this account." };
+  } catch (error) { return failure(error); }
 }

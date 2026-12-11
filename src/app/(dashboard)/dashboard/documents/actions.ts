@@ -12,6 +12,7 @@ import {
   upsertDocumentTemplate,
 } from "@/lib/repository";
 import type { BusinessDocumentType } from "@/lib/types";
+import { BusinessAiLockedError, workspaceHasBusinessAi } from "@/lib/entitlements";
 
 export type DocumentActionState = {
   ok?: boolean;
@@ -33,6 +34,7 @@ export async function createDocumentAction(
   formData: FormData
 ): Promise<DocumentActionState> {
   const session = await requireSession();
+  if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) return { error: new BusinessAiLockedError().message };
   const type = String(formData.get("type") ?? "") as BusinessDocumentType;
   const contactName = String(formData.get("contactName") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
@@ -87,6 +89,7 @@ export async function saveDocumentTemplateAction(
   formData: FormData
 ): Promise<DocumentActionState> {
   const session = await requireWorkspaceManager();
+  if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) return { error: new BusinessAiLockedError().message };
   const current =
     (await getDocumentTemplate(session.workspaceId)) ??
     defaultDocumentTemplate(await getWorkspaceName(session.workspaceId));

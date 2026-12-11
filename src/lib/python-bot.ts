@@ -282,3 +282,43 @@ export async function extractBriefFromDocument(input: {
   const result = (await response.json()) as Partial<ExtractedBrief>;
   return { fields: result.fields ?? {}, model: result.model ?? "" };
 }
+
+export type AssistantToolSpec = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+export type AssistantTurnMessage = { role: "user" | "assistant"; content: string };
+
+/**
+ * One turn of the dashboard Business AI (the orb). The caller supplies the
+ * tools it is willing to run; the bot service only picks one or answers.
+ */
+export async function requestAssistantTurn(input: {
+  system: string;
+  messages: AssistantTurnMessage[];
+  tools: AssistantToolSpec[];
+  voice: boolean;
+}): Promise<{ reply: string; action?: { name: string; arguments: Record<string, unknown> } }> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl()}/v1/assistant`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(65_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new Error("Your AI is unavailable right now. Please try again shortly.", { cause: error });
+  }
+  if (!response.ok) {
+    console.error("Assistant engine error", response.status, (await response.text()).slice(0, 300));
+    throw new Error("Your AI could not answer just now. Please try again.");
+  }
+  const result = (await response.json()) as {
+    reply?: string;
+    action?: { name: string; arguments: Record<string, unknown> } | null;
+  };
+  return { reply: result.reply?.trim() ?? "", action: result.action ?? undefined };
+}

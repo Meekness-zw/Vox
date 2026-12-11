@@ -1,3 +1,4 @@
+import { META_MESSAGING_SCOPES, subscribePageToMessages } from "@/lib/meta-messaging";
 import { NextResponse } from "next/server";
 import { requireWorkspaceManager } from "@/lib/auth/session-cookies";
 import { metaConfig, verifySocialOAuthState } from "@/lib/social-oauth";
@@ -43,6 +44,16 @@ export async function GET(req: Request) {
     if (!longResponse.ok || !long.access_token) throw new Error(long.error?.message || "Meta long-lived token exchange failed.");
     const expiresAt = long.expires_in ? new Date(Date.now() + long.expires_in * 1000).toISOString() : undefined;
 
+    // Meta's id for the person who connected (app-scoped). Kept so their
+    // connections can be found if they remove Auvryx or ask for deletion.
+    const meUrl = new URL(`https://graph.facebook.com/${config.version}/me`);
+    meUrl.searchParams.set("fields", "id");
+    meUrl.searchParams.set("access_token", long.access_token);
+    const me = await fetch(meUrl, { cache: "no-store", signal: AbortSignal.timeout(30_000) })
+      .then((response) => response.json() as Promise<{ id?: string }>)
+      .catch(() => ({} as { id?: string }));
+    const metaUserId = me.id ? String(me.id) : undefined;
+
     const pagesUrl = new URL(`https://graph.facebook.com/${config.version}/me/accounts`);
     pagesUrl.searchParams.set("access_token", long.access_token);
     pagesUrl.searchParams.set("fields", "id,name,access_token,instagram_business_account{id,username,name}");
@@ -52,12 +63,24 @@ export async function GET(req: Request) {
     if (!pagesResponse.ok) throw new Error(pagesBody.error?.message || "Meta Pages could not be loaded.");
     const pages = Array.isArray(pagesBody.data) ? pagesBody.data : [];
     if (!pages.length) throw new Error("No Facebook Page was available on this Meta account.");
-    const scopes = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "instagram_basic", "instagram_content_publish"];
+    const scopes = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "instagram_basic", "instagram_content_publish", ...META_MESSAGING_SCOPES];
+    const unsubscribed: string[] = [];
     for (const page of pages) {
+      // Deliver this Page's Messenger chats and linked Instagram DMs to our
+      // webhook. Best effort: posting still works if messaging is not yet
+      // approved for the Meta app, and reconnecting retries it.
+      let messagingSubscribed = false;
+      try {
+        await subscribePageToMessages(page.id, page.access_token);
+        messagingSubscribed = true;
+      } catch {
+        unsubscribed.push(page.name);
+      }
       await upsertSocialConnection({
         workspaceId: session.workspaceId, userId: session.userId, provider: "facebook",
         accountType: "page", providerAccountId: page.id, accountName: page.name,
         accessToken: page.access_token, scopes, tokenExpiresAt: expiresAt,
+        metadata: { messagingSubscribed, metaUserId },
       });
       if (page.instagram_business_account?.id) {
         await upsertSocialConnection({
@@ -65,9 +88,14 @@ export async function GET(req: Request) {
           accountType: "business", providerAccountId: page.instagram_business_account.id,
           accountName: page.instagram_business_account.username || page.instagram_business_account.name || `${page.name} Instagram`,
           accessToken: page.access_token, scopes, tokenExpiresAt: expiresAt,
-          metadata: { facebookPageId: page.id },
+          metadata: { facebookPageId: page.id, messagingSubscribed, metaUserId },
         });
       }
+    }
+    if (unsubscribed.length) {
+      return NextResponse.redirect(destination(
+        `Connected for posting. Message replies are not available yet for ${unsubscribed.join(", ")}. Try reconnecting later, or contact Auvryx support.`
+      ));
     }
     return NextResponse.redirect(destination());
   } catch (error) {
