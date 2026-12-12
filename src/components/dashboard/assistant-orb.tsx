@@ -15,7 +15,11 @@ import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, type DropS
 const floatSizeFor = (style: DropStyle) => dropSizes(style)[0] + 8;
 import { cn } from "@/lib/utils";
 
-type Turn = { id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[] };
+type Turn = {
+  id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[];
+  /** For the AI only: what was going on when they said it (e.g. they talked over it). */
+  note?: string;
+};
 type Status = "idle" | "thinking" | "speaking" | "listening" | "recording";
 
 /* ---- Minimal Web Speech API typings -------------------------------------- */
@@ -139,7 +143,7 @@ const CONFIRM = /\b(confirm(ed)?|yes,? (delete|remove|suspend|go ahead)|delete i
 const historyOf = (turns: Turn[]) =>
   turns.filter((t) => t.text.trim()).map((t) => ({
     role: t.role === "you" ? "user" : "assistant",
-    content: t.unclear?.length ? `${t.text} [heard unclearly: ${t.unclear.join(", ")}]` : t.text,
+    content: [t.note, t.text, t.unclear?.length ? `[heard unclearly: ${t.unclear.join(", ")}]` : ""].filter(Boolean).join(" "),
   }));
 
 /** "Go on": they paused the AI but want it to carry on. */
@@ -221,6 +225,10 @@ export function AssistantOrb({
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** They spoke while the AI was still working out its reply: add to what they said. */
   const mergeNext = useRef(false);
+  /** Working out what they meant by talking over it; more words may arrive meanwhile. */
+  const judging = useRef<{ text: string; unclear: string[] } | null>(null);
+  /** A new request made while it was busy: handled as soon as the current one is done. */
+  const queued = useRef<{ text: string; unclear: string[] } | null>(null);
   const earsRef = useRef<{ voice: () => void; partial: (text: string) => void; heard: (heard: Heard) => void }>({
     voice: () => {}, partial: () => {}, heard: () => {},
   });
@@ -236,7 +244,7 @@ export function AssistantOrb({
   const mutedRef = useRef(false);
   const voiceRef = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
-  const askRef = useRef<(text: string, unclear?: string[]) => void>(() => {});
+  const askRef = useRef<(text: string, unclear?: string[], note?: string) => void>(() => {});
   const listenRef = useRef<(mode?: "turn" | "barge") => void>(() => {});
   /** What the AI is saying right now, to tell its echo from the person. */
   const aiSaying = useRef("");
@@ -317,6 +325,12 @@ export function AssistantOrb({
       if (mode === "turn") {
         if (ending.current) { ending.current = false; closeRef.current(); return; }
         earMode.current = "turn";
+        const next = queued.current;
+        if (next) {
+          queued.current = null;
+          askRef.current(next.text, next.unclear, "[They asked this while you were busy with the previous request. Turn to it now.]");
+          return;
+        }
         if (!mutedRef.current && voiceRef.current) setStatus("listening");
         else setStatus("idle");
       } else {
@@ -453,6 +467,73 @@ export function AssistantOrb({
     setStatus("listening");
   };
 
+  /** The person's last request, for judging what they meant. */
+  const lastRequest = () => [...turnsRef.current].reverse().find((t) => t.role === "you")?.text ?? "";
+
+  /**
+   * They spoke while the AI was talking or working. Work out what they meant,
+   * then act like a person would: carry on, stop, adjust, answer, or finish
+   * the current thing first and then turn to the new one.
+   */
+  const interject = async (text: string, unclear: string[]) => {
+    if (judging.current) {
+      // Still deciding about what they said a moment ago: it's all one thought.
+      judging.current = { text: `${judging.current.text} ${text}`, unclear: [...judging.current.unclear, ...unclear] };
+      return;
+    }
+    judging.current = { text, unclear };
+    const busy = statusRef.current === "thinking" ? "thinking" : "speaking";
+    const was = aiSaying.current;
+    clearTimeout(holdTimer.current); // stay paused while deciding
+    let kind = "answer";
+    try {
+      const response = await apiFetch("/api/assistant", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ interjection: { said: text, aiSaying: was, lastRequest: lastRequest(), busy } }),
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (response.ok) kind = ((await response.json()) as { kind?: string }).kind ?? "answer";
+    } catch {
+      // Can't tell: treat it as something to answer rather than ignore them.
+    }
+    const said = judging.current ?? { text, unclear };
+    judging.current = null;
+    setInterim("");
+    const heardUpTo = was.trim() ? `"…${was.trim().slice(-160)}"` : "";
+    const stillThinking = statusRef.current === "thinking" && !aiSaying.current.trim();
+
+    if (kind === "aside" || kind === "resume") {
+      // Not for the AI, or "go on": pick up exactly where it was.
+      if (holding.current) carryOn();
+      return;
+    }
+    if (kind === "stop") {
+      queued.current = null;
+      giveFloor(false);
+      return;
+    }
+    if (kind === "correct") {
+      giveFloor(stillThinking);
+      askRef.current(said.text, said.unclear, stillThinking ? "" : `[interrupted while you were saying ${heardUpTo}. They're correcting or changing what they asked: adjust and carry on.]`);
+      return;
+    }
+    if (busy === "thinking" && stillThinking) {
+      // Mid-task with nothing said yet: finish it, then turn to this.
+      queued.current = said;
+      setActivity("Noted, I'll get to that next");
+      return;
+    }
+    giveFloor(false);
+    askRef.current(
+      said.text,
+      said.unclear,
+      kind === "queue"
+        ? `[interrupted while you were saying ${heardUpTo}. This is a separate new request: tell them you'll finish this first, wrap up your previous point in a sentence or two, then deal with it.]`
+        : `[interrupted while you were saying ${heardUpTo}. Answer this, then pick up where you left off if there was more to say.]`,
+    );
+  };
+
   earsRef.current = {
     voice: () => {
       if (mutedRef.current || !voiceRef.current) return;
@@ -461,31 +542,24 @@ export function AssistantOrb({
     partial: (text) => {
       if (mutedRef.current) return;
       if (earMode.current === "turn" || holding.current) setInterim(text);
-      if (holding.current) {
+      if (holding.current && !judging.current) {
         // Still talking: keep the AI paused while they get it out.
         clearTimeout(holdTimer.current);
         holdTimer.current = setTimeout(carryOn, HOLD_MS);
-        const words = wordsOf(text).length;
-        if (!CONTINUE.test(text) && words >= 3 && isUserSpeech(text, aiSaying.current)) giveFloor(false);
-        else if (words >= 3 && !isUserSpeech(text, aiSaying.current)) carryOn(); // only its own echo
-      } else if (earMode.current === "barge" && wordsOf(text).length >= 2 && isUserSpeech(text, aiSaying.current)) {
-        // Talking while the AI is still working out its reply (or the pause was missed).
-        giveFloor(statusRef.current === "thinking" && !aiSaying.current.trim());
+        // Only its own voice coming back: carry on straight away.
+        if (wordsOf(text).length >= 3 && !isUserSpeech(text, aiSaying.current)) carryOn();
       }
     },
     heard: ({ text, unclear }) => {
       if (mutedRef.current || earMode.current === "off") return;
       if (earMode.current === "turn") { setInterim(""); askRef.current(text, unclear); return; }
-      // Barge mode: the AI was talking or thinking when this was said.
+      // The AI was talking or working when this was said.
       if (holding.current && CONTINUE.test(text)) { carryOn(); return; }
       if (!isUserSpeech(text, aiSaying.current) && wordsOf(text).length > 1) {
         if (holding.current) carryOn(); // only its own echo
         return;
       }
-      const merge = statusRef.current === "thinking" && !aiSaying.current.trim();
-      giveFloor(merge);
-      setInterim("");
-      askRef.current(text, unclear);
+      void interject(text, unclear);
     },
   };
 
@@ -922,7 +996,7 @@ export function AssistantOrb({
     void speak("Okay, I've cancelled it. Nothing was changed.");
   }, [speak, stopVoices]);
 
-  const ask = useCallback((text: string, unclear: string[] = []) => {
+  const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
     if (!clean) return;
     if (pendingRef.current) {
@@ -958,7 +1032,7 @@ export function AssistantOrb({
       turnsRef.current = kept;
       setTurns(kept);
     }
-    addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined });
+    addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined, note: note || undefined });
     void call({ messages: historyOf(turnsRef.current) });
   }, [call, cancelTask, confirmTask, speak, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
@@ -1088,6 +1162,8 @@ export function AssistantOrb({
     stopVoices();
     stopEars();
     reflect();
+    queued.current = null;
+    judging.current = null;
     setStatus("idle");
     setOpen(false);
     setTranscript(false);
@@ -1099,6 +1175,7 @@ export function AssistantOrb({
   function restart() {
     generation.current += 1;
     stopVoices();
+    queued.current = null;
     turnsRef.current = [];
     setTurns([]);
     setPending(null);

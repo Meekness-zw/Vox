@@ -5,6 +5,7 @@ import { orientationAgentFor, orientationTurn } from "@/lib/assistant/orientatio
 import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent } from "@/lib/assistant/engine";
 import { after } from "next/server";
 import { learnStyle, reflectOnConversation, shouldLearn } from "@/lib/assistant/style";
+import { judgeInterjection } from "@/lib/assistant/interjection";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
 
 // Long enough for background work (a bot build) started from a confirmed task.
@@ -20,7 +21,7 @@ export async function POST(req: Request) {
   const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
 
-  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown };
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown; interjection?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -47,6 +48,18 @@ export async function POST(req: Request) {
   }
   const messages = (Array.isArray(body.messages) ? body.messages : []) as AssistantTurnMessage[];
   const voice = body.voice === true;
+  // They spoke while the AI was busy: work out what they meant before acting on it.
+  if (body.interjection && typeof body.interjection === "object") {
+    const i = body.interjection as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const kind = await judgeInterjection({
+      said: str(i.said),
+      aiSaying: str(i.aiSaying),
+      lastRequest: str(i.lastRequest),
+      busy: i.busy === "thinking" ? "thinking" : "speaking",
+    }).catch(() => "answer" as const);
+    return Response.json({ kind }, { headers: { "cache-control": "no-store" } });
+  }
   // The conversation ended: learn from all of it, in the background.
   if (body.reflect === true && !orientationAgent) {
     const conversation = messages.filter(

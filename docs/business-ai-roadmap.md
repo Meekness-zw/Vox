@@ -59,6 +59,7 @@ tested before the next one starts.
 - [x] Accurate live transcription (ElevenLabs Scribe); unsure words are flagged so it asks instead of guessing
 - [x] Starts talking over it and it pauses at once; keep talking and it hands over, say "go on" and it carries on
 - [x] Its own voice is cancelled out of the microphone (played as call audio), and the mic tells the person apart from its leaking voice
+- [x] Thinks before reacting to an interruption: ignores side conversations, carries on after "go on", adjusts to corrections, and finishes the current task before a new request
 - [x] Two speeds: quick answers straight away, real thinking ("let me think that through") only when it's needed
 - [x] Talks about anything: searches the web live for news, markets and what's happening in an industry
 - [x] Careful with anything permanent: checks it's the exact right item, and deletes need a clear "confirm"
