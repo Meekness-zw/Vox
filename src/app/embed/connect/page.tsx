@@ -32,7 +32,13 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             <p className="mt-2 text-sm text-white/70">{problem}</p>
           </>
         ) : (
-          <HandBack token={signDropToken({ userId: session.userId, workspaceId: session.workspaceId, key })} />
+          <HandBack token={signDropToken({
+            userId: session.userId,
+            workspaceId: session.workspaceId,
+            key,
+            // On a support visit, the drop works for as long as the visit does.
+            supportFrom: session.actingAsWorkspace ? session.originalWorkspaceId : undefined,
+          })} />
         )}
       </div>
     </main>

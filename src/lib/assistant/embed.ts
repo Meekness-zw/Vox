@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isVoxAdmin } from "@/lib/admin";
+import { ADMIN_SUPPORT_MAX_AGE } from "@/lib/auth/session";
 import { sql, isDbEnabled } from "@/lib/db";
 import { decryptSecret, encryptSecret, hasEncryptionKey } from "@/lib/token-crypto";
 import { findActiveUserBySession, findUserByEmail } from "@/lib/repository";
@@ -114,9 +116,14 @@ function same(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** Lets the drop on their website act as this person, for 30 days. */
-export function signDropToken(input: { userId: string; workspaceId: string; key: string }) {
-  const body = Buffer.from(JSON.stringify({ ...input, exp: Math.floor(Date.now() / 1000) + 30 * 86_400 })).toString("base64url");
+/**
+ * Lets the drop on their website act as this person, for 30 days. For the
+ * Auvryx admin on a support visit (supportFrom: their own workspace), only
+ * for as long as a support visit lasts.
+ */
+export function signDropToken(input: { userId: string; workspaceId: string; key: string; supportFrom?: string }) {
+  const life = input.supportFrom ? ADMIN_SUPPORT_MAX_AGE : 30 * 86_400;
+  const body = Buffer.from(JSON.stringify({ ...input, exp: Math.floor(Date.now() / 1000) + life })).toString("base64url");
   return `${body}.${sign(sessionKey(), `drop:${body}`)}`;
 }
 
@@ -125,10 +132,10 @@ function readDropToken(token: string) {
   if (!body || !mac || !same(mac, sign(sessionKey(), `drop:${body}`))) return null;
   try {
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
-      userId?: string; workspaceId?: string; key?: string; exp?: number;
+      userId?: string; workspaceId?: string; key?: string; exp?: number; supportFrom?: string;
     };
     if (!payload.userId || !payload.workspaceId || !payload.key || !payload.exp || payload.exp < Date.now() / 1000) return null;
-    return payload as { userId: string; workspaceId: string; key: string; exp: number };
+    return payload as { userId: string; workspaceId: string; key: string; exp: number; supportFrom?: string };
   } catch {
     return null;
   }
@@ -143,6 +150,15 @@ export async function sessionFromDropToken(token: string) {
   if (!payload) return null;
   const embed = await getEmbedByKey(payload.key);
   if (!embed || !embed.enabled || embed.workspaceId !== payload.workspaceId) return null;
+  if (payload.supportFrom) {
+    // The Auvryx admin helping this client: checked against their own account, every time.
+    const admin = await findActiveUserBySession(payload.userId, payload.supportFrom);
+    if (!admin || !isVoxAdmin(admin.email)) return null;
+    return {
+      userId: admin.id, workspaceId: payload.workspaceId, email: admin.email, name: admin.name,
+      role: "Owner", actingAsWorkspace: true as const,
+    };
+  }
   const user = await findActiveUserBySession(payload.userId, payload.workspaceId);
   if (!user) return null;
   return { userId: user.id, workspaceId: user.workspaceId, email: user.email, name: user.name, role: user.role };

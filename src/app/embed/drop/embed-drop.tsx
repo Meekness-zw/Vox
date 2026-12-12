@@ -24,7 +24,7 @@ export function EmbedDrop({ embedKey }: { embedKey: string }) {
 
   useEffect(() => {
     let live = true;
-    async function check(token: string) {
+    async function check(token: string, fromSignIn = false) {
       setDropToken(token);
       const response = await apiFetch("/api/embed/me").catch(() => null);
       if (!live) return;
@@ -34,7 +34,12 @@ export function EmbedDrop({ embedKey }: { embedKey: string }) {
       } else {
         localStorage.removeItem(storageKey(embedKey));
         setDropToken("");
-        const note = response?.status === 403 ? ((await response.json()) as { error?: string }).error : undefined;
+        // Say why, rather than quietly asking them to sign in again.
+        const note = response?.status === 403
+          ? ((await response.json()) as { error?: string }).error
+          : fromSignIn
+            ? "That sign-in didn't work here. Sign in as this business's owner or an admin, then tap again."
+            : undefined;
         setState({ kind: "signed-out", note });
       }
     }
@@ -54,7 +59,7 @@ export function EmbedDrop({ embedKey }: { embedKey: string }) {
     }
     function onMessage(event: MessageEvent) {
       if (event.origin !== location.origin || event.data?.type !== "auvryx-drop-token") return;
-      void check(String(event.data.token));
+      void check(String(event.data.token), true);
     }
     window.addEventListener("message", onMessage);
     void start();
