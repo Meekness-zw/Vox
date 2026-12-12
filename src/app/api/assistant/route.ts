@@ -5,7 +5,7 @@ import { orientationAgentFor, orientationTurn } from "@/lib/assistant/orientatio
 import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent } from "@/lib/assistant/engine";
 import { after } from "next/server";
 import { learnStyle, reflectOnConversation, shouldLearn } from "@/lib/assistant/style";
-import { judgeInterjection } from "@/lib/assistant/interjection";
+import { judgeAddressed, judgeInterjection } from "@/lib/assistant/interjection";
 import { getAssistantName } from "@/lib/assistant/name";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
 
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
 
-  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown; interjection?: unknown };
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown; interjection?: unknown; addressed?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -61,6 +61,16 @@ export async function POST(req: Request) {
       name: await getAssistantName(ctx.workspaceId, ctx.mode).catch(() => undefined),
     }).catch(() => "answer" as const);
     return Response.json({ kind }, { headers: { "cache-control": "no-store" } });
+  }
+  // The AI was quiet and the always-open mic heard someone: were they talking to it?
+  if (body.addressed && typeof body.addressed === "object") {
+    const a = body.addressed as Record<string, unknown>;
+    const toMe = await judgeAddressed({
+      said: typeof a.said === "string" ? a.said : "",
+      recent: typeof a.recent === "string" ? a.recent : "",
+      name: await getAssistantName(ctx.workspaceId, ctx.mode).catch(() => undefined),
+    }).catch(() => true); // can't tell: answer rather than ignore them
+    return Response.json({ toMe }, { headers: { "cache-control": "no-store" } });
   }
   // The conversation ended: learn from all of it, in the background.
   if (body.reflect === true && !orientationAgent) {

@@ -53,3 +53,34 @@ export async function judgeInterjection(input: {
   const word = result.reply.trim().toLowerCase().match(/[a-z]+/)?.[0] ?? "";
   return (KINDS as string[]).includes(word) ? (word as InterjectionKind) : "answer";
 }
+
+const ADDRESSED = [
+  "You decide whether a person was talking to their AI assistant. The microphone stays open all the time, so it also hears them talking to colleagues, on the phone, to someone who walked in, or thinking aloud. The assistant must stay quiet unless it's spoken to.",
+  "Reply with exactly one word.",
+  "yes: it was meant for the assistant. They use its name, follow up on the conversation they were having with it, answer its question, or ask it for something it could do (\"what's on today\", \"send that invoice\", \"what do you think\").",
+  "no: it sounds like talking to someone else (\"John, can you grab the files\", \"hello? yes, I'm in the office\", \"come in\"), small talk or a side conversation, reading something aloud, thinking aloud, or it doesn't connect to the conversation with the assistant.",
+  "If it's genuinely unclear, reply no.",
+].join("\n");
+
+/** The AI was quiet and someone spoke: were they talking to it? */
+export async function judgeAddressed(input: {
+  said: string;
+  /** The last few lines of the conversation with the assistant. */
+  recent: string;
+  name?: string;
+}): Promise<boolean> {
+  const result = await requestAssistantTurn({
+    system: ADDRESSED,
+    messages: [{
+      role: "user",
+      content: [
+        input.name ? `The assistant is called ${input.name}.` : "",
+        `The conversation with the assistant so far (latest last):\n${input.recent.slice(-1500) || "(nothing yet)"}`,
+        `After a pause, the microphone heard: ${input.said.slice(0, 600)}`,
+      ].filter(Boolean).join("\n\n"),
+    }],
+    tools: [],
+    voice: true,
+  });
+  return /^\W*yes\b/i.test(result.reply);
+}

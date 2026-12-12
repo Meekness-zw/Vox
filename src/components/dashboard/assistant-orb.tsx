@@ -148,6 +148,26 @@ const historyOf = (turns: Turn[]) =>
 
 /** "Go on": they paused the AI but want it to carry on. */
 const CONTINUE = /^(go on|go ahead|carry on|continue|keep going|sorry,? go on|no,? (go on|carry on|continue)|it'?s fine,? (go on|continue)|you (were saying|can continue))\b/i;
+/**
+ * "End the chat", "that's all", "bye": the drop closes straight away. Only
+ * when that's the whole thing they said, so "end the chat with the client
+ * after this" doesn't close it.
+ */
+function signOff(name = "") {
+  const me = name.trim() ? `(?:${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})` : "(?!)";
+  return new RegExp(
+    String.raw`^(?:(?:okay|ok|alright|right|great|perfect|cool|thanks|thank you|cheers)[,.!]?\s+)*` +
+    String.raw`(?:(?:hey\s+)?${me}[,.]?\s+)?` +
+    String.raw`(?:(?:please\s+)?(?:end|close|stop|finish)\s+(?:the\s+|this\s+|our\s+)?(?:chat|call|conversation|meeting|session)` +
+    String.raw`|that'?s (?:all|it)(?: for (?:now|today))?|we'?re done(?: here)?|good ?bye|bye(?:[ -]bye)?|stop listening|go to sleep|you can go)` +
+    String.raw`(?:[,.!]?\s+(?:now|for now|thanks|thank you|please|${me}))*[.!]?$`,
+    "iu",
+  );
+}
+/** Right after the AI speaks, whatever they say is a reply to it; after that, check first. */
+const FOLLOW_UP_MS = 5_000;
+/** How long a question from the AI stays open for an answer. */
+const QUESTION_OPEN_MS = 45_000;
 /** How long a pause waits for words before the AI carries on (a cough, a noise). */
 const HOLD_MS = 2_500;
 
@@ -235,6 +255,10 @@ export function AssistantOrb({
   const judging = useRef<{ text: string; unclear: string[] } | null>(null);
   /** A new request made while it was busy: handled as soon as the current one is done. */
   const queued = useRef<{ text: string; unclear: string[] } | null>(null);
+  /** When the AI last went quiet, and whether it ended on a question. */
+  const quiet = useRef({ since: 0, asked: false });
+  /** Deciding whether what they just said was meant for the AI. */
+  const checking = useRef<{ text: string; unclear: string[] } | null>(null);
   const earsRef = useRef<{ voice: () => void; partial: (text: string) => void; heard: (heard: Heard) => void }>({
     voice: () => {}, partial: () => {}, heard: () => {},
   });
@@ -338,6 +362,8 @@ export function AssistantOrb({
           askRef.current(next.text, next.unclear, "[They asked this while you were busy with the previous request. Turn to it now.]");
           return;
         }
+        const last = [...turnsRef.current].reverse().find((t) => t.role === "ai")?.text.trim() ?? "";
+        quiet.current = { since: Date.now(), asked: last.endsWith("?") };
         if (!mutedRef.current && voiceRef.current) setStatus("listening");
         else setStatus("idle");
       } else {
@@ -541,6 +567,58 @@ export function AssistantOrb({
     );
   };
 
+  /** Said their AI's name. */
+  const namesMe = (text: string) => {
+    const name = assistantName?.trim();
+    if (!name) return false;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}])${escaped}(?![\\p{L}])`, "iu").test(text);
+  };
+
+  /**
+   * The AI was quiet and they said something. In the flow of the conversation
+   * it's for the AI; after a pause they may be talking to someone else, so
+   * check first and stay quiet unless it was meant for the AI.
+   */
+  const considerTurn = async (text: string, unclear: string[]) => {
+    const since = Date.now() - quiet.current.since;
+    if (
+      namesMe(text) ||
+      since < FOLLOW_UP_MS ||
+      (quiet.current.asked && since < QUESTION_OPEN_MS) ||
+      pendingRef.current ||
+      !turnsRef.current.some((t) => t.role === "you")
+    ) {
+      askRef.current(text, unclear);
+      return;
+    }
+    if (checking.current) {
+      checking.current = { text: `${checking.current.text} ${text}`, unclear: [...checking.current.unclear, ...unclear] };
+      return;
+    }
+    checking.current = { text, unclear };
+    const gen = generation.current;
+    let toMe = true;
+    try {
+      const recent = turnsRef.current.slice(-6).map((t) => `${t.role === "you" ? "Them" : "Assistant"}: ${t.text.slice(0, 300)}`).join("\n");
+      const response = await apiFetch("/api/assistant", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ addressed: { said: text, recent } }),
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (response.ok) toMe = ((await response.json()) as { toMe?: boolean }).toMe !== false;
+    } catch {
+      // Can't tell: answer rather than ignore them.
+    }
+    const said = checking.current ?? { text, unclear };
+    checking.current = null;
+    // Closed, or something else started while deciding.
+    if (gen !== generation.current || earMode.current !== "turn") return;
+    setInterim("");
+    if (toMe) askRef.current(said.text, said.unclear);
+  };
+
   earsRef.current = {
     voice: () => {
       if (mutedRef.current || !voiceRef.current) return;
@@ -559,7 +637,9 @@ export function AssistantOrb({
     },
     heard: ({ text, unclear }) => {
       if (mutedRef.current || earMode.current === "off") return;
-      if (earMode.current === "turn") { setInterim(""); askRef.current(text, unclear); return; }
+      // "End the chat": close now, and wait until they tap the drop again.
+      if (signOff(assistantName).test(text.trim()) && isUserSpeech(text, aiSaying.current)) { closeRef.current(); return; }
+      if (earMode.current === "turn") { setInterim(""); void considerTurn(text, unclear); return; }
       // The AI was talking or working when this was said.
       if (holding.current && CONTINUE.test(text)) { carryOn(); return; }
       if (!isUserSpeech(text, aiSaying.current) && wordsOf(text).length > 1) {
@@ -1171,6 +1251,7 @@ export function AssistantOrb({
     reflect();
     queued.current = null;
     judging.current = null;
+    checking.current = null;
     setStatus("idle");
     setOpen(false);
     setTranscript(false);
