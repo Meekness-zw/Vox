@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Check, Download, ExternalLink, FileSpreadsheet, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
@@ -15,8 +15,10 @@ import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, useSharedV
 const floatSizeFor = (style: DropStyle) => dropSizes(style)[0] + 8;
 import { cn } from "@/lib/utils";
 
+/** A file the AI handed over in the conversation: open it, download it, or both. */
+type FileLink = { title: string; href: string; preview: boolean };
 type Turn = {
-  id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[];
+  id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[]; files?: FileLink[];
   /** For the AI only: what was going on when they said it (e.g. they talked over it). */
   note?: string;
 };
@@ -1127,7 +1129,12 @@ export function AssistantOrb({
   // The AI operating the dashboard.
   uiRef.current = (action: UiAction) => {
     if (stage) { if (action.kind === "end") ending.current = true; return; }
-    if (action.kind === "download") { void download(action.href); return; }
+    if (action.kind === "download") {
+      attachFile({ title: action.label, href: action.href, preview: false });
+      void download(action.href, action.label);
+      return;
+    }
+    if (action.kind === "view") attachFile({ title: action.title, href: action.href, preview: true });
     if (embedded && (action.kind === "navigate" || action.kind === "view")) {
       setLinkOut({ href: action.href, label: action.kind === "view" ? `Open the ${action.title.toLowerCase()}` : "Open in Auvryx" });
     }
@@ -1140,15 +1147,35 @@ export function AssistantOrb({
   closeRef.current = () => closeOrb();
   reflectRef.current = () => reflect();
 
+  /** Keep the file in the conversation, on the AI's latest reply. */
+  function attachFile(file: FileLink) {
+    const list = turnsRef.current;
+    const index = list.map((t) => t.role).lastIndexOf("ai");
+    if (index < 0 || list[index].files?.some((f) => f.href === file.href)) return;
+    const next = [...list];
+    next[index] = { ...list[index], files: [...(list[index].files ?? []), file] };
+    turnsRef.current = next;
+    setTurns(next);
+  }
+
+  /** Open a file the AI handed over: on screen here, or in a new tab on a client's own site. */
+  function openFile(file: FileLink) {
+    if (embedded) window.open(file.href, "_blank", "noopener");
+    else setViewer({ href: file.href, title: file.title });
+  }
+
   /** Downloads go through apiFetch so they work on a client's own site too. */
-  async function download(href: string) {
+  async function download(href: string, title = "") {
     try {
       const response = await apiFetch(href);
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error || "The download didn't work.");
       }
-      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "export.csv";
+      const type = response.headers.get("content-type") ?? "";
+      const ext = type.includes("pdf") ? ".pdf" : type.includes("csv") ? ".csv" : type.includes("html") ? ".html" : "";
+      const fallback = `${(title || "file").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() || "file"}${ext}`;
+      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? fallback;
       const url = URL.createObjectURL(await response.blob());
       const a = document.createElement("a");
       a.href = url;
@@ -1440,7 +1467,7 @@ export function AssistantOrb({
         </button>
 
         {!open ? (
-          <button type="button" onClick={openOrb} onPointerEnter={prefetchVoice} className="liquid-glass-lime mt-6 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">
+          <button type="button" onClick={openOrb} onPointerEnter={prefetchVoice} className="mt-6 inline-flex h-11 items-center rounded-full bg-ink px-6 text-sm font-semibold text-white hover:bg-ink/90">
             {stage.resume ? "Continue the meeting" : "Start the meeting"}
           </button>
         ) : (
@@ -1455,14 +1482,14 @@ export function AssistantOrb({
                   : LABEL[status]}
             </p>
             {interim && <p className="mt-2 max-w-md text-sm text-ink/60">{interim}</p>}
-            <div className="glass-dark mt-4 flex items-center gap-0.5 rounded-full p-1 text-white shadow-lg">
-              <button type="button" onClick={micPressed} aria-pressed={handsFree ? !muted : status === "recording"} title={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"} className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+            <div className="glass mt-4 flex items-center gap-0.5 rounded-full p-1 text-ink shadow-lg">
+              <button type="button" onClick={micPressed} aria-pressed={handsFree ? !muted : status === "recording"} title={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"} className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                 {handsFree && muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
               </button>
-              <button type="button" onClick={() => setTranscript((v) => !v)} aria-pressed={transcript} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+              <button type="button" onClick={() => setTranscript((v) => !v)} aria-pressed={transcript} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                 <MessageSquareText className="size-4" />
               </button>
-              <button type="button" onClick={closeOrb} title="Pause the meeting" aria-label="Pause the meeting" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+              <button type="button" onClick={closeOrb} title="Pause the meeting" aria-label="Pause the meeting" className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                 <X className="size-4" />
               </button>
             </div>
@@ -1471,7 +1498,7 @@ export function AssistantOrb({
                 <div ref={scroller} className="max-h-80 space-y-3 overflow-y-auto rounded-2xl border border-black/5 bg-white/60 p-4" aria-live="polite">
                   {turns.map((turn) => (
                     <div key={turn.id} className={cn("flex", turn.role === "you" ? "justify-end" : "justify-start")}>
-                      <p className={cn("max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6", turn.role === "you" ? "bg-signal text-signal-foreground" : "bg-black/[0.05] text-ink")}>
+                      <p className={cn("max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6", turn.role === "you" ? "bg-[color-mix(in_srgb,var(--drop-tint)_24%,white)] text-ink" : "border border-black/5 bg-white text-ink")}>
                         {turn.role === "ai" ? (turn.text ? speakable(turn.text) : "…") : turn.text}
                       </p>
                     </div>
@@ -1487,7 +1514,7 @@ export function AssistantOrb({
                     placeholder="Or type your answer…"
                     className="h-10 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-signal"
                   />
-                  <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="liquid-glass-lime flex size-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40">
+                  <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink text-white hover:bg-ink/90 disabled:opacity-40">
                     <Send className="size-4" />
                   </button>
                 </form>
@@ -1524,7 +1551,7 @@ export function AssistantOrb({
             <span className="drop-ripple" />
             <span className="water-drop" style={{ width: floatSize, height: floatSize }} data-state="idle" />
             {news.length > 0 && (
-              <span className="absolute right-0 top-0 flex size-5 items-center justify-center rounded-full bg-signal text-[10px] font-bold text-signal-foreground shadow" aria-label={`${news.length} update${news.length > 1 ? "s" : ""}`}>
+              <span className="absolute right-0 top-0 flex size-5 items-center justify-center rounded-full bg-ink text-[10px] font-bold text-white shadow" aria-label={`${news.length} update${news.length > 1 ? "s" : ""}`}>
                 {news.length}
               </span>
             )}
@@ -1542,18 +1569,18 @@ export function AssistantOrb({
               target="_blank"
               rel="noreferrer"
               onClick={() => setLinkOut(null)}
-              className="glass-dark rounded-full px-4 py-2 text-xs font-medium text-white shadow-xl hover:bg-white/10"
+              className="glass rounded-full px-4 py-2 text-xs font-medium text-ink shadow-xl hover:bg-white/90"
             >
               {linkOut.label} ↗
             </a>
           )}
           {pending && (
-            <div className="glass-dark flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-white shadow-xl">
-              <span className="text-xs text-white/80">{pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
-              <button type="button" onClick={confirmTask} className="liquid-glass-lime inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold">
+            <div className="glass flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-ink shadow-xl">
+              <span className="text-xs text-ink/70">{pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
+              <button type="button" onClick={confirmTask} className="inline-flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-xs font-semibold text-white hover:bg-ink/90">
                 <Check className="size-3.5" /> Confirm
               </button>
-              <button type="button" onClick={cancelTask} className="inline-flex h-8 items-center rounded-full bg-white/10 px-3 text-xs font-medium hover:bg-white/15">
+              <button type="button" onClick={cancelTask} className="inline-flex h-8 items-center rounded-full border border-black/10 bg-white px-3 text-xs font-medium hover:bg-black/[0.03]">
                 Cancel
               </button>
             </div>
@@ -1564,8 +1591,8 @@ export function AssistantOrb({
                 role="status"
                 aria-live="polite"
                 className={cn(
-                  "glass-dark rounded-full px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] shadow-lg",
-                  error ? "text-red-300" : "text-white/75"
+                  "glass rounded-full px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] shadow-lg",
+                  error ? "text-danger" : "text-ink/65"
                 )}
               >
                 {error
@@ -1576,23 +1603,23 @@ export function AssistantOrb({
                     : status === "idle" && handsFree && muted ? "Muted"
                     : LABEL[status]}
               </p>
-              <div className="glass-dark flex items-center gap-0.5 rounded-full p-1 text-white shadow-lg">
+              <div className="glass flex items-center gap-0.5 rounded-full p-1 text-ink shadow-lg">
                 <button
                   type="button"
                   onClick={micPressed}
                   aria-pressed={handsFree ? !muted : status === "recording"}
                   title={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"}
-                  className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white"
+                  className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink"
                 >
                   {handsFree && muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
                 </button>
-                <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                   <Palette className="size-4" />
                 </button>
-                <button type="button" onClick={() => setTranscript(true)} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                <button type="button" onClick={() => setTranscript(true)} title="Show the conversation" aria-label="Show the conversation" className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                   <MessageSquareText className="size-4" />
                 </button>
-                <button type="button" onClick={closeOrb} title="End" aria-label="End the conversation" className="rounded-full p-2 text-white/75 hover:bg-white/10 hover:text-white">
+                <button type="button" onClick={closeOrb} title="End" aria-label="End the conversation" className="rounded-full p-2 text-ink/60 hover:bg-white/80 hover:text-ink">
                   <X className="size-4" />
                 </button>
               </div>
@@ -1602,7 +1629,7 @@ export function AssistantOrb({
               onClick={dropPressed}
               disabled={status === "thinking"}
               aria-label={status === "speaking" ? "Interrupt" : "Talk"}
-              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
+              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
               {status !== "idle" && (
@@ -1617,54 +1644,54 @@ export function AssistantOrb({
         </div>
       )}
 
-      {/* The transcript, when they ask for it */}
+      {/* The chat: light glass, the drop in the middle, files you can open and download */}
       {open && transcript && (
         <section
           role="dialog"
           aria-label={title}
           style={vars}
           className={cn(
-            "glass-dark fixed z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-white shadow-2xl",
+            "glass fixed z-50 flex flex-col overflow-hidden rounded-[1.75rem] text-ink shadow-2xl",
             embedded
               ? "inset-2"
-              : cn("inset-2 sm:inset-auto sm:bottom-6 sm:h-[min(42rem,calc(100vh-3rem))] sm:w-[26rem]", left ? "sm:left-6" : "sm:right-6")
+              : cn("inset-2 sm:inset-auto sm:bottom-6 sm:h-[min(46rem,calc(100vh-3rem))] sm:w-[28rem]", left ? "sm:left-6" : "sm:right-6")
           )}
         >
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_70%_at_50%_35%,color-mix(in_srgb,var(--drop-tint)_20%,transparent),transparent)]" />
           {customizer && <div className="absolute right-3 top-14 z-10">{customizer}</div>}
-          <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+          <header className="relative flex items-center gap-1 px-4 pb-1 pt-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{title}</p>
-              <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-white/50">
+              <p className="truncate font-heading text-base">{title}</p>
+              <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink/45">
                 {mode === "admin" ? "All clients · tasks need your OK" : "Your business · tasks need your OK"}
               </p>
             </div>
-            <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className={chatIcon}>
               <Palette className="size-4" />
             </button>
-            <button type="button" onClick={() => setTranscript(false)} title="Hide the conversation" aria-label="Hide the conversation" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
-              <Minimize2 className="size-4" />
-            </button>
-            <button type="button" onClick={toggleVoice} aria-pressed={voiceOn} title={voiceOn ? "Voice on: replies are spoken" : "Voice off: text only"} className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={toggleVoice} aria-pressed={voiceOn} title={voiceOn ? "Voice on: replies are spoken" : "Voice off: text only"} aria-label={voiceOn ? "Turn the voice off" : "Turn the voice on"} className={chatIcon}>
               {voiceOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
             </button>
-            <button type="button" onClick={restart} title="New conversation" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={restart} title="New conversation" aria-label="New conversation" className={chatIcon}>
               <RotateCcw className="size-4" />
             </button>
-            <button type="button" onClick={closeOrb} title="Close" aria-label="Close" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={() => setTranscript(false)} title="Just the drop" aria-label="Hide the chat" className={chatIcon}>
+              <Minimize2 className="size-4" />
+            </button>
+            <button type="button" onClick={closeOrb} title="End the chat" aria-label="End the chat" className={chatIcon}>
               <X className="size-4" />
             </button>
           </header>
 
-          <div className="relative flex flex-col items-center px-4 pb-3 pt-5">
-            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-40 bg-[radial-gradient(55%_60%_at_50%_30%,color-mix(in_srgb,var(--signal)_22%,transparent),transparent)]" />
+          <div className="relative flex flex-col items-center px-4 pb-4 pt-3">
             <button
               type="button"
               onClick={dropPressed}
               disabled={status === "thinking"}
               aria-label={status === "speaking" ? "Interrupt" : "Talk"}
               title={status === "speaking" ? "Tap to cut in" : "Tap to talk"}
-              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
-              style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
+              className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+              style={{ width: 132, height: 132, ...glow }}
             >
               {(status === "listening" || status === "speaking" || status === "recording") && (
                 <>
@@ -1675,36 +1702,46 @@ export function AssistantOrb({
               <span
                 ref={drop}
                 className="water-drop"
-                style={{ width: talkSize, height: talkSize }}
+                style={{ width: 112, height: 112 }}
                 data-state={status === "recording" ? "listening" : status === "idle" ? "idle" : status}
               />
             </button>
-            <p className="relative mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-white/55" role="status" aria-live="polite">
+            <p className="mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">
               {status === "thinking"
                 ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
-                : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk" : LABEL[status]}
+                : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk"
+                : status === "speaking" ? "Speaking · just talk to cut in"
+                : LABEL[status]}
             </p>
-            {status === "speaking" && (
-              <p className="relative mt-1 text-[11px] text-white/40">Just start talking to cut in</p>
-            )}
           </div>
 
-          <div ref={scroller} className="flex-1 space-y-3 overflow-y-auto border-t border-white/10 px-4 py-4" aria-live="polite">
+          <div ref={scroller} className="relative flex-1 space-y-3 overflow-y-auto border-t border-black/5 bg-white/70 px-4 py-4" aria-live="polite">
             {turns.map((turn) => (
               <div key={turn.id} className={cn("flex flex-col", turn.role === "you" ? "items-end" : "items-start")}>
                 <p className={cn(
                   "max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6",
-                  turn.role === "you" ? "bg-signal text-signal-foreground" : "bg-white/[0.08] text-white/90"
+                  turn.role === "you"
+                    ? "bg-[color-mix(in_srgb,var(--drop-tint)_24%,white)] text-ink"
+                    : "border border-black/5 bg-white text-ink/90 shadow-sm"
                 )}>
                   {turn.role === "ai"
                     ? turn.text ? speakable(turn.text) : <span className="inline-flex gap-1 py-1.5" aria-label="Thinking"><Dot /><Dot delay="150ms" /><Dot delay="300ms" /></span>
                     : turn.text}
                 </p>
+                {turn.files && (
+                  <ul className="mt-2 w-full max-w-[88%] space-y-1.5">
+                    {turn.files.map((file) => (
+                      <li key={file.href}>
+                        <FileCard file={file} onOpen={() => openFile(file)} onDownload={() => void download(file.href, file.title)} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {turn.cards && (
                   <ul className="mt-2 w-full max-w-[88%] space-y-1.5">
                     {turn.cards.map((card, index) => (
                       <li key={`${card.title}-${index}`}>
-                        <RecordCard card={card} />
+                        <RecordCard card={card} onDownload={card.href?.startsWith("/api/") ? () => void download(card.href!, card.title) : undefined} />
                       </li>
                     ))}
                   </ul>
@@ -1713,38 +1750,41 @@ export function AssistantOrb({
             ))}
             {interim && (
               <div className="flex justify-end">
-                <p className="max-w-[88%] rounded-2xl border border-dashed border-signal/50 px-3.5 py-2 text-sm text-white/70">{interim}</p>
+                <p className="max-w-[88%] rounded-2xl border border-dashed border-black/15 px-3.5 py-2 text-sm text-ink/60">{interim}</p>
               </div>
             )}
             {pending && (
-              <div className="rounded-2xl border border-signal/40 bg-signal/10 p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-signal">Needs your OK</p>
-                <p className="mt-1 text-sm leading-6 text-white/90">{pending.summary}</p>
+              <div className="rounded-2xl border border-[color-mix(in_srgb,var(--drop-tint)_55%,transparent)] bg-white p-3 shadow-sm">
+                <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink/50">Needs your OK</p>
+                <p className="mt-1 text-sm leading-6 text-ink">{pending.summary}</p>
                 <div className="mt-3 flex gap-2">
-                  <button type="button" onClick={confirmTask} className="liquid-glass-lime inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold">
+                  <button type="button" onClick={confirmTask} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-semibold text-white hover:bg-ink/90">
                     <Check className="size-4" /> Confirm
                   </button>
-                  <button type="button" onClick={cancelTask} className="inline-flex h-9 items-center rounded-full bg-white/10 px-4 text-sm font-medium hover:bg-white/15">
+                  <button type="button" onClick={cancelTask} className="inline-flex h-9 items-center rounded-full border border-black/10 bg-white px-4 text-sm font-medium hover:bg-black/[0.03]">
                     Cancel
                   </button>
                 </div>
-                <p className="mt-2 text-[11px] text-white/45">
+                <p className="mt-2 text-[11px] text-ink/45">
                   {pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</>}
                 </p>
               </div>
             )}
-            {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           </div>
 
-          <form onSubmit={submitTyped} className="flex items-center gap-2 border-t border-white/10 p-3">
+          <form onSubmit={submitTyped} className="relative flex items-center gap-2 border-t border-black/5 bg-white/85 p-3">
             <button
               type="button"
               onClick={micPressed}
               aria-pressed={handsFree ? !muted : status === "recording"}
               title={handsFree ? (muted ? "Unmute and talk" : "Mute") : status === "recording" ? "Send" : "Talk"}
+              aria-label={handsFree ? (muted ? "Unmute" : "Mute") : status === "recording" ? "Send" : "Talk"}
               className={cn(
-                "flex size-10 shrink-0 items-center justify-center rounded-full",
-                (handsFree ? !muted && voiceOn : status === "recording") ? "liquid-glass-lime" : "bg-white/10 text-white/80 hover:bg-white/15"
+                "flex size-11 shrink-0 items-center justify-center rounded-full border transition-colors",
+                (handsFree ? !muted && voiceOn : status === "recording")
+                  ? "border-transparent bg-[color-mix(in_srgb,var(--drop-tint)_35%,white)] text-ink"
+                  : "border-black/10 bg-white text-ink/60 hover:text-ink"
               )}
             >
               {handsFree && (muted || !voiceOn) ? <MicOff className="size-4" /> : <Mic className="size-4" />}
@@ -1756,9 +1796,9 @@ export function AssistantOrb({
               onChange={(e) => setTyped(e.target.value)}
               maxLength={4000}
               placeholder={mode === "admin" ? "Ask about any client…" : "Ask anything, or give me a task…"}
-              className="h-10 min-w-0 flex-1 rounded-full border border-white/10 bg-white/[0.06] px-4 text-sm text-white outline-none placeholder:text-white/35 focus-visible:ring-2 focus-visible:ring-signal"
+              className="h-11 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 text-sm text-ink outline-none placeholder:text-ink/35 focus-visible:ring-2 focus-visible:ring-ring"
             />
-            <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="liquid-glass-lime flex size-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40">
+            <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-ink text-white hover:bg-ink/90 disabled:opacity-40">
               <Send className="size-4" />
             </button>
           </form>
@@ -1772,6 +1812,9 @@ export function AssistantOrb({
             <div className="flex items-center justify-between border-b px-4 py-2.5">
               <p className="text-sm font-semibold text-ink">{viewer.title}</p>
               <div className="flex items-center gap-1">
+                <button type="button" onClick={() => void download(viewer.href, viewer.title)} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-ink/70 hover:bg-black/5">
+                  <Download className="size-3.5" /> Download
+                </button>
                 <a href={viewer.href} target="_blank" rel="noreferrer" className="rounded-full px-3 py-1.5 text-xs font-medium text-ink/70 hover:bg-black/5">Open in new tab</a>
                 <button type="button" onClick={() => setViewer(null)} aria-label="Close" className="rounded-full p-2 text-ink/60 hover:bg-black/5">
                   <X className="size-4" />
@@ -1786,23 +1829,57 @@ export function AssistantOrb({
   );
 }
 
+const chatIcon = "rounded-full p-2 text-ink/55 transition-colors hover:bg-white/80 hover:text-ink";
+
 function Dot({ delay = "0ms" }: { delay?: string }) {
-  return <span className="size-1.5 animate-bounce rounded-full bg-white/60" style={{ animationDelay: delay }} />;
+  return <span className="size-1.5 animate-bounce rounded-full bg-ink/35" style={{ animationDelay: delay }} />;
 }
 
-function RecordCard({ card }: { card: AssistantCard }) {
+/** A file from the AI: open it to look, download it to keep, right in the chat. */
+function FileCard({ file, onOpen, onDownload }: { file: FileLink; onOpen: () => void; onDownload: () => void }) {
+  const Icon = file.preview ? FileText : FileSpreadsheet;
+  return (
+    <div className="flex items-center gap-2.5 rounded-xl border border-black/5 bg-white px-3 py-2 shadow-sm">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--drop-tint)_22%,white)]">
+        <Icon className="size-4 text-ink/70" />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm text-ink">{file.title}</span>
+      {file.preview && (
+        <button type="button" onClick={onOpen} title="Open" aria-label={`Open ${file.title}`} className="rounded-full p-1.5 text-ink/55 hover:bg-black/5 hover:text-ink">
+          <ExternalLink className="size-4" />
+        </button>
+      )}
+      <button type="button" onClick={onDownload} title="Download" aria-label={`Download ${file.title}`} className="rounded-full p-1.5 text-ink/55 hover:bg-black/5 hover:text-ink">
+        <Download className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+function RecordCard({ card, onDownload }: { card: AssistantCard; onDownload?: () => void }) {
   const body = (
-    <span className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-left transition-colors hover:bg-white/[0.1]">
-      <FileText className="size-4 shrink-0 text-signal" />
+    <span className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+      <FileText className="size-4 shrink-0 text-ink/50" />
       <span className="min-w-0">
-        <span className="block truncate text-sm text-white/90">{card.title}</span>
-        {card.subtitle && <span className="block truncate text-xs text-white/50">{card.subtitle}</span>}
+        <span className="block truncate text-sm text-ink">{card.title}</span>
+        {card.subtitle && <span className="block truncate text-xs text-ink/50">{card.subtitle}</span>}
       </span>
     </span>
   );
-  if (!card.href) return body;
   // PDFs and web sources open in a new tab so the conversation stays put.
-  return card.href.startsWith("/api/") || /^https?:\/\//.test(card.href)
-    ? <a href={card.href} target="_blank" rel="noreferrer">{body}</a>
-    : <Link href={card.href}>{body}</Link>;
+  const link = !card.href
+    ? body
+    : card.href.startsWith("/api/") || /^https?:\/\//.test(card.href)
+      ? <a href={card.href} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1">{body}</a>
+      : <Link href={card.href} className="flex min-w-0 flex-1">{body}</Link>;
+  return (
+    <div className="flex items-center gap-1 rounded-xl border border-black/5 bg-white px-3 py-2 shadow-sm transition-colors hover:bg-white/80">
+      {link}
+      {onDownload && (
+        <button type="button" onClick={onDownload} title="Download" aria-label={`Download ${card.title}`} className="rounded-full p-1.5 text-ink/55 hover:bg-black/5 hover:text-ink">
+          <Download className="size-4" />
+        </button>
+      )}
+    </div>
+  );
 }
