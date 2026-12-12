@@ -573,6 +573,19 @@ create table if not exists assistant_journal (
   created_at timestamptz not null default now()
 );
 create index if not exists assistant_journal_user_idx on assistant_journal (user_id, created_at desc);
+-- The business's other software (their own API), which their AI may look things up in.
+create table if not exists connected_systems (
+  id text primary key,
+  workspace_id text not null,
+  name text not null,
+  base_url text not null,
+  about text not null default '',
+  auth_header text not null default 'Authorization',
+  secret_encrypted text,
+  allow_changes boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists connected_systems_ws_idx on connected_systems (workspace_id);
 create unique index if not exists social_connections_id_ws_unique
   on social_connections (id,workspace_id);
 create index if not exists social_connections_ws_idx
@@ -1118,6 +1131,7 @@ alter table dashboard_embeds enable row level security;
 alter table bot_orientations enable row level security;
 alter table assistant_jobs enable row level security;
 alter table assistant_journal enable row level security;
+alter table connected_systems enable row level security;
 alter table social_posts enable row level security;
 alter table social_post_targets enable row level security;
 alter table strategist_automation_settings enable row level security;

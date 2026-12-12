@@ -33,6 +33,7 @@ export async function assistantContextFor(session: Session): Promise<AssistantCo
     email: session.email,
     name: session.name ?? "",
     role: session.role ?? "",
+    supporting: Boolean(session.actingAsWorkspace),
   };
 }
 
@@ -48,5 +49,6 @@ export function baseContextFor(session: Session): AssistantContext {
     email: session.email,
     name: session.name ?? "",
     role: session.role ?? "",
+    supporting: Boolean(session.actingAsWorkspace),
   };
 }

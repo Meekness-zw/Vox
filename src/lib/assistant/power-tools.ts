@@ -1,4 +1,5 @@
 import { ingestSource } from "@/lib/rag";
+import { systemsTools } from "./systems-tools";
 import { cleanAssistantName, setAssistantName } from "./name";
 import {
   addAuditEvent,
@@ -415,7 +416,7 @@ function forClient(tool: AssistantTool, required = true): AssistantTool {
 }
 
 export function powerToolsFor(ctx: AssistantContext): AssistantTool[] {
-  const business = [updateProfile, knowledge, addKnowledge, deleteKnowledge];
+  const business = [updateProfile, knowledge, addKnowledge, deleteKnowledge, ...systemsTools];
   const personal = [webSearch, remember, backgroundWork];
   return ctx.mode === "admin"
     ? [onboardClient, buildBot, ...business.map((t) => forClient(t)), forClient(exportTool(ctx), false), ...personal]

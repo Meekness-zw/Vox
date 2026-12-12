@@ -11,7 +11,14 @@ export type AssistantContext = {
   email: string;
   name: string;
   role: string;
+  /** The Auvryx admin helping this business (a support visit), not one of its own people. */
+  supporting?: boolean;
+  /** On the business's own website: the page the drop sits on, as they see it now. */
+  host?: HostPage;
 };
+
+/** A page of the business's own system, read by the drop's script on that page. */
+export type HostPage = { url: string; title: string; text: string };
 
 /** A record the AI pulled up, shown as a card the user can open. */
 export type AssistantCard = { title: string; subtitle?: string; href?: string };

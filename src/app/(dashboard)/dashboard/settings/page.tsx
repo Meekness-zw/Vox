@@ -11,9 +11,10 @@ import { getCalendarConnection, getCrmConnection, getOrCreateWidgetConfig, getWh
 import { hasCalendarCredentials } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveAssistantName, saveWhatsAppProfile, saveWidgetSettings } from "./actions";
+import { addConnectedSystem, deleteConnectedSystem, connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveAssistantName, saveWhatsAppProfile, saveWidgetSettings } from "./actions";
 import { getAssistantName, getChosenAssistantName } from "@/lib/assistant/name";
 import { isVoxAdmin } from "@/lib/admin";
+import { listConnectedSystems } from "@/lib/connected-systems";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     getChosenAssistantName(workspaceId),
     getAssistantName(workspaceId, isAdmin ? "admin" : "client"),
   ]);
+  const systems = await listConnectedSystems(workspaceId);
   const canManageDrop = ["Owner", "Admin"].includes(team.find((m) => m.id === session?.userId)?.role ?? session?.role ?? "");
 
   return (
@@ -123,6 +125,36 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             ) : (
               <p className="text-sm">{currentName}</p>
             )}
+          </CardContent>
+        </Card>
+
+        <Card id="systems"><CardHeader><CardTitle>Connected systems</CardTitle>
+          <p className="text-sm text-muted-foreground">Your other software, through its API: your own admin system, stock, bookings. Your AI can look things up in it, and change things only if you allow it (it asks you first, every time). Keys are stored encrypted.</p></CardHeader>
+          <CardContent className="space-y-4">
+            {systems.length > 0 && (
+              <ul className="divide-y divide-border rounded-xl border">
+                {systems.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{s.name} <span className="font-normal text-muted-foreground">· {s.allowChanges ? "can look up and change" : "look up only"}</span></p>
+                      <p className="truncate text-xs text-muted-foreground">{s.baseUrl}{s.hasSecret ? " · key saved" : ""}</p>
+                    </div>
+                    {canManageDrop && <form action={deleteConnectedSystem}><input type="hidden" name="id" value={s.id} /><Button size="sm" variant="outline">Remove</Button></form>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canManageDrop ? (
+              <form action={addConnectedSystem} className="grid gap-3 sm:grid-cols-2">
+                <Input name="name" placeholder="Name, e.g. Ivhu admin" maxLength={80} required aria-label="System name" />
+                <Input name="baseUrl" type="url" placeholder="API address, e.g. https://ivhu.vercel.app/api" required aria-label="API address" />
+                <textarea name="about" rows={3} maxLength={4000} placeholder={"What's there and how to ask it, e.g.\norders: GET orders?status=open, GET orders/{id}\ncustomers: GET customers?search=name"} className="rounded-lg border bg-background p-3 text-sm sm:col-span-2" aria-label="What's in it" />
+                <Input name="authHeader" placeholder="Key header (default Authorization)" maxLength={60} aria-label="Key header name" />
+                <Input name="secret" type="password" placeholder="API key or token" autoComplete="off" aria-label="API key" />
+                <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" name="allowChanges" className="size-4" /> Allow the AI to make changes (it asks first each time)</label>
+                <Button className="sm:col-span-2 sm:justify-self-start">Connect system</Button>
+              </form>
+            ) : <p className="text-sm text-muted-foreground">Only the owner or an admin can connect systems.</p>}
           </CardContent>
         </Card>
 

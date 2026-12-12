@@ -1,6 +1,6 @@
 import { streamAssistantTurn, type AssistantTurnMessage } from "@/lib/python-bot";
 import { buildContext } from "@/lib/strategist";
-import { claimWebhookEvent, completeWebhookEvent, getWorkspaceName, listAdminBotRequests, listAdminBots, listAdminClients, releaseWebhookEvent } from "@/lib/repository";
+import { claimWebhookEvent, completeWebhookEvent, getWorkspaceName, listBotRequests, listWorkspaceUsers, listAdminBotRequests, listAdminBots, listAdminClients, releaseWebhookEvent } from "@/lib/repository";
 import { backgroundSummary } from "./power-tools";
 import { createPendingToken, readPendingToken } from "./pending";
 import { getAssistantName } from "./name";
@@ -112,6 +112,14 @@ function platformPulse() {
   return value;
 }
 
+/** Who owns the business, for telling them apart from Auvryx staff helping out. */
+async function ownerOf(workspaceId: string) {
+  const owner = (await listWorkspaceUsers(workspaceId).catch(() => [])).find((u) => u.role === "Owner");
+  if (owner) return `the owner is ${owner.name}`;
+  const request = (await listBotRequests(workspaceId).catch(() => []))[0];
+  return request?.contactName ? `the owner is ${request.contactName}, who hasn't signed in yet` : "the owner hasn't signed in yet";
+}
+
 function nameRule(me: string) {
   return `YOUR NAME IS ${me}. That is what they call you: when they say "${me}" they mean you, so answer to it. Never call yourself anything else, and don't invent another name.`;
 }
@@ -132,6 +140,15 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
       journal[0].openItems ? `Still open from last time:\n${journal[0].openItems}` : "",
       "Pick up threads naturally when they're relevant (\"Did the Harare client ever pay?\"); don't recite this list.",
     ].filter(Boolean).join("\n")
+    : "";
+  const screen = ctx.host
+    ? [
+      "THEIR OWN SYSTEM, ON SCREEN NOW",
+      `You're built into their own website's dashboard, not Auvryx. They're looking at: ${ctx.host.title || "(untitled)"} — ${ctx.host.url}`,
+      "What's on the page (visible text, read just now):",
+      ctx.host.text || "(nothing readable)",
+      "Answer questions about what's on their screen from this. To take them to another page of their own system, use open_their_page with a path from this site. You can only see the page they're on; if what they need is on another page, open it and ask again. Your Auvryx tools still work for their Auvryx records.",
+    ].join("\n")
     : "";
   const work = background ? `YOUR BACKGROUND WORK\n${background}\nIf something finished they haven't heard about, tell them early.` : "";
   const now = new Date();
@@ -158,6 +175,7 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
       manner,
       `You are talking with ${ctx.name || ctx.email}, the platform owner. ${date}`,
       `PLATFORM RIGHT NOW\n${await platformPulse()}`,
+      screen,
       style,
       history,
       work,
@@ -168,12 +186,16 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
     `You are the Business AI for ${name}, built into their Auvryx dashboard. You work alongside the team and help run the business, and you know their industry and market like someone who's worked in it for years.`,
     called,
     "When asked what has been going on, check conversations, appointments and the cashbook, and lead with what needs their attention.",
+    "Their other software may be connected too (their_systems): look things up there when it's the right place, and never say you can't see their system without checking.",
     ...SHARED_RULES,
     manner,
     `BUSINESS\n${context.businessContext}`,
-    `You are talking with ${ctx.name || ctx.email} (${ctx.role}). ${date}`,
+    ctx.supporting
+      ? `You are talking with ${ctx.name || ctx.email} from Auvryx, the company behind you, who is helping set up and support ${name}. They are not ${name}'s owner or staff: don't address them as the owner, and when you mean the business's people, say so (${await ownerOf(ctx.workspaceId)}). They have full access. ${date}`
+      : `You are talking with ${ctx.name || ctx.email} (${ctx.role}). ${date}`,
     `MONEY (totals)\n${context.financialSummary}`,
     `CUSTOMER ACTIVITY\n${context.operationsSummary}`,
+    screen,
     style,
     history,
     work,

@@ -7,6 +7,7 @@ export type UiAction =
   | { kind: "transcript"; show: boolean }
   | { kind: "close_view" }
   | { kind: "download"; href: string; label: string }
+  | { kind: "host_open"; href: string }
   | { kind: "end" };
 
 type UiTool = {
@@ -119,6 +120,23 @@ export function uiToolsFor(ctx: AssistantContext): UiTool[] {
           },
           ack: "Here it is.",
         };
+      },
+    });
+  }
+  if (ctx.host) {
+    const site = new URL(ctx.host.url);
+    tools.push({
+      name: "open_their_page",
+      description: `Open another page of their own system (${site.host}), in the window they're using. Give a path on this site, e.g. /admin/orders.`,
+      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      run(args) {
+        try {
+          const target = new URL(str(args, "path") || "/", site);
+          if (target.origin !== site.origin) return { error: "Only pages of their own site can be opened." };
+          return { action: { kind: "host_open", href: target.pathname + target.search + target.hash }, ack: "Opening it." };
+        } catch {
+          return { error: "That isn't a page address on their site." };
+        }
       },
     });
   }

@@ -1,4 +1,5 @@
 import { assistantSession } from "@/lib/assistant/request-session";
+import type { HostPage } from "@/lib/assistant/types";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
 import { assistantContextFor, baseContextFor } from "@/lib/assistant/access";
 import { orientationAgentFor, orientationTurn } from "@/lib/assistant/orientation";
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
   const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
 
-  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown; interjection?: unknown; addressed?: unknown };
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown; interjection?: unknown; addressed?: unknown; hostPage?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -37,7 +38,10 @@ export async function POST(req: Request) {
     return Response.json({ error: "Only the business's owner or an admin can run this bot's orientation." }, { status: 403 });
   }
 
-  const ctx = orientationCtx ?? await assistantContextFor(session);
+  const found = orientationCtx ?? await assistantContextFor(session);
+  // On their own website, the drop sends the page it sits on with each turn.
+  const host = session.embedded ? hostPageOf(body.hostPage) : undefined;
+  const ctx = found && host ? { ...found, host } : found;
   if (!ctx) {
     return Response.json({
       error: "Your AI is included from the Growth plan once your bot is live.",
@@ -128,4 +132,15 @@ export async function POST(req: Request) {
       "x-accel-buffering": "no",
     },
   });
+}
+
+function hostPageOf(raw: unknown): HostPage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.url !== "string" || !/^https?:\/\//.test(p.url)) return undefined;
+  return {
+    url: p.url.slice(0, 500),
+    title: typeof p.title === "string" ? p.title.slice(0, 200) : "",
+    text: typeof p.text === "string" ? p.text.slice(0, 12_000) : "",
+  };
 }

@@ -23,6 +23,7 @@ import { encryptSecret } from "@/lib/token-crypto";
 import { assertPublicUrl } from "@/lib/public-url";
 import { safeImageUrl } from "@/lib/media-url";
 import { updateWhatsAppSenderProfile } from "@/lib/twilio-admin";
+import { removeConnectedSystem, saveConnectedSystem } from "@/lib/connected-systems";
 import { cleanAssistantName, getChosenAssistantName, setAssistantName, swapName } from "@/lib/assistant/name";
 
 async function requireManager() {
@@ -197,4 +198,27 @@ export async function saveAssistantName(formData: FormData) {
   }
   await addAuditEvent(session.workspaceId, session.email, "assistant.renamed", { name: name ?? "(default)" }).catch(() => undefined);
   revalidatePath("/dashboard", "layout");
+}
+
+/** Connect one of the business's other systems (its API) for their AI. */
+export async function addConnectedSystem(formData: FormData) {
+  const session = await requireManager();
+  const str = (key: string) => String(formData.get(key) ?? "");
+  await saveConnectedSystem(session.workspaceId, {
+    name: str("name"),
+    baseUrl: str("baseUrl"),
+    about: str("about"),
+    authHeader: str("authHeader"),
+    secret: str("secret"),
+    allowChanges: formData.get("allowChanges") === "on",
+  });
+  await addAuditEvent(session.workspaceId, session.email, "connected_system.added", { name: str("name").slice(0, 80) }).catch(() => undefined);
+  revalidatePath("/dashboard/settings");
+}
+
+export async function deleteConnectedSystem(formData: FormData) {
+  const session = await requireManager();
+  await removeConnectedSystem(session.workspaceId, String(formData.get("id") ?? ""));
+  await addAuditEvent(session.workspaceId, session.email, "connected_system.removed", {}).catch(() => undefined);
+  revalidatePath("/dashboard/settings");
 }

@@ -44,6 +44,31 @@ const recognitionCtor = (): RecognitionCtor | undefined => {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
 const noSubscribe = () => () => {};
+const CARRY_KEY = "auvryx.drop.carry";
+
+/**
+ * On a client's own website, ask the drop's script on the page for what's on
+ * screen (address, title, visible text). Nothing comes back if they turned it off.
+ */
+function readHostPage(): Promise<{ url: string; title: string; text: string } | null> {
+  if (window.parent === window) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const done = (page: { url: string; title: string; text: string } | null) => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+      resolve(page);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.data?.type !== "auvryx-page" || event.data.id !== id) return;
+      const page = event.data.page;
+      done(page && typeof page.url === "string" ? { url: String(page.url), title: String(page.title ?? ""), text: String(page.text ?? "") } : null);
+    };
+    const timer = setTimeout(() => done(null), 600);
+    window.addEventListener("message", onMessage);
+    window.parent.postMessage({ type: "auvryx-page-read", id }, "*");
+  });
+}
 
 /** Replies are read aloud: drop markdown so the voice does not say "asterisk". */
 function speakable(text: string) {
@@ -219,6 +244,20 @@ export function AssistantOrb({
   const [transcript, setTranscript] = useState(false);
   /** In the browser (not server rendering): the drop can go straight onto the screen. */
   const onScreen = useSyncExternalStore(noSubscribe, () => true, () => false);
+  // Back from opening another page of their site: pick the conversation up again.
+  useEffect(() => {
+    if (!embedded) return;
+    try {
+      const raw = sessionStorage.getItem(CARRY_KEY);
+      sessionStorage.removeItem(CARRY_KEY);
+      const carried = raw ? (JSON.parse(raw) as { at: number; turns: Turn[] }) : null;
+      if (carried && Date.now() - carried.at < 120_000 && Array.isArray(carried.turns)) {
+        turnsRef.current = carried.turns;
+        turnId.current = Math.max(0, ...carried.turns.map((t) => t.id));
+        queueMicrotask(() => setTurns(carried.turns));
+      }
+    } catch {}
+  }, [embedded]);
   /** The drop's look, chosen by the user. */
   const [dropStyle, setDropStyle] = useDropStyle();
   /** The business's one voice, kept the same on every device. */
@@ -1013,10 +1052,12 @@ export function AssistantOrb({
     };
 
     try {
+      // On their own website: what's on the page they're looking at, right now.
+      const hostPage = embedded ? await readHostPage() : null;
       const response = await apiFetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ voice: voiceRef.current, ...(stage ? { orientation: stage.agentId } : {}), ...payload }),
+        body: JSON.stringify({ voice: voiceRef.current, ...(stage ? { orientation: stage.agentId } : {}), ...(hostPage ? { hostPage } : {}), ...payload }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -1079,7 +1120,7 @@ export function AssistantOrb({
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
       setStatus("idle");
     }
-  }, [checkJobs, enqueueSpeech, finishSpeech, listen, stage, takeVoiceSession]);
+  }, [checkJobs, embedded, enqueueSpeech, finishSpeech, listen, stage, takeVoiceSession]);
 
   const confirmTask = useCallback(() => {
     const task = pendingRef.current;
@@ -1167,6 +1208,13 @@ export function AssistantOrb({
   // The AI operating the dashboard.
   uiRef.current = (action: UiAction) => {
     if (stage) { if (action.kind === "end") ending.current = true; return; }
+    if (action.kind === "host_open") {
+      if (!embedded) return;
+      // Their site reloads the drop on the new page; carry the conversation over.
+      try { sessionStorage.setItem(CARRY_KEY, JSON.stringify({ at: Date.now(), turns: turnsRef.current.slice(-30) })); } catch {}
+      setTimeout(() => window.parent.postMessage({ type: "auvryx-page-open", href: action.href }, "*"), 900);
+      return;
+    }
     if (action.kind === "download") {
       attachFile({ title: action.label, href: action.href, preview: false });
       void download(action.href, action.label);
