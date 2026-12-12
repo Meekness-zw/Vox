@@ -6,6 +6,7 @@ import { GlassBackdrop } from "@/components/glass-backdrop";
 import { workspaceHasBusinessAi } from "@/lib/entitlements";
 import { assistantModeFor } from "@/lib/assistant/access";
 import { AssistantOrb } from "@/components/dashboard/assistant-orb";
+import { getAssistantName } from "@/lib/assistant/name";
 
 export default async function DashboardLayout({
   children,
@@ -22,7 +23,13 @@ export default async function DashboardLayout({
       <GlassBackdrop />
       <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.email)} />
       <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">{children}</div>
-      {assistantMode && <AssistantOrb mode={assistantMode} firstName={session.name?.split(" ")[0] ?? ""} />}
+      {assistantMode && (
+        <AssistantOrb
+          mode={assistantMode}
+          firstName={session.name?.split(" ")[0] ?? ""}
+          assistantName={await getAssistantName(session.workspaceId, assistantMode).catch(() => undefined)}
+        />
+      )}
     </div>
   );
 }

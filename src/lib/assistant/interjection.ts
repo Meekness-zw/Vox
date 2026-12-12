@@ -33,6 +33,8 @@ export async function judgeInterjection(input: {
   /** What the person had asked for. */
   lastRequest: string;
   busy: "speaking" | "thinking";
+  /** What the assistant is called; saying it means they're talking to it. */
+  name?: string;
 }): Promise<InterjectionKind> {
   const result = await requestAssistantTurn({
     system: JUDGE,
@@ -42,7 +44,8 @@ export async function judgeInterjection(input: {
         `They had asked: ${input.lastRequest.slice(0, 600) || "(nothing yet)"}`,
         input.busy === "thinking" ? "The assistant was working on it, not speaking yet." : `The assistant was saying: ${input.aiSaying.slice(-600)}`,
         `Then they said: ${input.said.slice(0, 600)}`,
-      ].join("\n"),
+        input.name ? `The assistant's name is ${input.name}. If they said that name, they were talking to it: never aside.` : "",
+      ].filter(Boolean).join("\n"),
     }],
     tools: [],
     voice: true,

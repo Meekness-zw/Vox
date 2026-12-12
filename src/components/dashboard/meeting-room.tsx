@@ -3,10 +3,12 @@
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, MessageSquareText, Mic, MicOff, Palette, Phone, PhoneOff, Send, SkipForward } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DropCustomizer, dropGlow, dropVars, useDropStyle } from "./drop-style";
+import { DropCustomizer, dropGlow, dropVars, useDropStyle, useSharedVoice } from "./drop-style";
 
 export type MeetingReport = {
   businessName: string;
+  /** What the AI is called, e.g. Charlie. */
+  assistantName: string;
   demo: boolean;
   topics: {
     id: string;
@@ -86,6 +88,8 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
   const [topic, setTopic] = useState<string | null>(null);
   /** The same drop as everywhere else, in the look and voice they chose. */
   const [dropStyle, setDropStyle] = useDropStyle();
+  /** The business's one voice: the same as the drop's, on every device. */
+  const defaultVoiceId = useSharedVoice();
   const [customizing, setCustomizing] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const drop = useRef<HTMLSpanElement>(null);
@@ -176,7 +180,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           text: words.slice(0, 4000),
-          voice: dropStyle.voiceId ? `elevenlabs:${dropStyle.voiceId}` : undefined,
+          voice: dropStyle.voiceId || defaultVoiceId ? `elevenlabs:${dropStyle.voiceId || defaultVoiceId}` : undefined,
         }),
       });
       if (!response.ok) throw new Error("no neural voice");
@@ -193,7 +197,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
       utterance.onerror = done;
       window.speechSynthesis.speak(utterance);
     }
-  }, [dropStyle.voiceId, listen]);
+  }, [defaultVoiceId, dropStyle.voiceId, listen]);
 
   const callStrategist = useCallback(async (payload: Record<string, unknown>) => {
     const gen = generation.current;
@@ -345,14 +349,14 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
     <div className="space-y-4">
       {/* The room: the drop in the middle of a light glass stage */}
       <section
-        aria-label="Meeting with your Business AI"
+        aria-label={`Meeting with ${report.assistantName}`}
         style={dropVars(dropStyle)}
         className="glass relative overflow-hidden rounded-[2rem] px-6 pb-8 pt-6"
       >
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_65%_at_50%_42%,color-mix(in_srgb,var(--drop-tint)_16%,transparent),transparent)]" />
         <div className="relative flex items-start justify-between gap-3">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Meeting room</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Meeting with {report.assistantName}</p>
             <h2 className="mt-1 text-xl">{report.businessName}</h2>
           </div>
           <div className="relative flex items-center gap-1">

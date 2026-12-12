@@ -11,7 +11,9 @@ import { getCalendarConnection, getCrmConnection, getOrCreateWidgetConfig, getWh
 import { hasCalendarCredentials } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveWhatsAppProfile, saveWidgetSettings } from "./actions";
+import { connectCrm, createInvitation, manageTeamMember, revokeInvitation, saveAssistantName, saveWhatsAppProfile, saveWidgetSettings } from "./actions";
+import { getAssistantName, getChosenAssistantName } from "@/lib/assistant/name";
+import { isVoxAdmin } from "@/lib/admin";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const [dropEmbed, dropEligible] = await Promise.all([
     getEmbedForWorkspace(workspaceId).catch(() => null),
     session ? assistantModeFor({ ...session, role: "Owner" }).then(Boolean) : Promise.resolve(false),
+  ]);
+  const isAdmin = Boolean(session && isVoxAdmin(session.email));
+  const [chosenName, currentName] = await Promise.all([
+    getChosenAssistantName(workspaceId),
+    getAssistantName(workspaceId, isAdmin ? "admin" : "client"),
   ]);
   const canManageDrop = ["Owner", "Admin"].includes(team.find((m) => m.id === session?.userId)?.role ?? session?.role ?? "");
 
@@ -100,6 +107,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <p className="mb-2 text-sm text-muted-foreground">Copy and send this link directly to your teammate. It expires in seven days.</p>
           <Input readOnly value={inviteUrl} />
         </CardContent></Card>}
+
+        <Card><CardHeader><CardTitle>Your assistant&apos;s name</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            {isAdmin
+              ? "What your operations AI answers to."
+              : "Your bot and your Business AI answer to this name. Call them by it and they know you mean them."}
+          </p></CardHeader>
+          <CardContent>
+            {canManageDrop ? (
+              <form action={saveAssistantName} className="flex flex-wrap gap-2">
+                <Input name="assistantName" defaultValue={chosenName ?? ""} placeholder={currentName} maxLength={40} className="max-w-xs" aria-label="Assistant name" />
+                <Button>Save name</Button>
+              </form>
+            ) : (
+              <p className="text-sm">{currentName}</p>
+            )}
+          </CardContent>
+        </Card>
 
         <DashboardDropCard embed={dropEmbed} eligible={dropEligible} canManage={canManageDrop} appUrl={appUrl} />
 

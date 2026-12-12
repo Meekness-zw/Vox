@@ -557,6 +557,10 @@ create table if not exists assistant_profiles (
   updated_at timestamptz not null default now()
 );
 alter table assistant_profiles add column if not exists work_notes text not null default '';
+-- What the business calls its AI (the drop, the meeting room and its bot).
+alter table workspaces add column if not exists assistant_name text;
+-- The one voice the business's AI speaks in, everywhere (drop, meeting room, their own site).
+alter table workspaces add column if not exists assistant_voice jsonb;
 
 -- After each conversation with the dashboard AI: what was discussed and
 -- decided, and what's still open, so the next conversation picks up from it.

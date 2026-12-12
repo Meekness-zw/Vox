@@ -31,6 +31,11 @@ export function BotRequestForm() {
           <Field label="Industry" name="industry" max={120}
             placeholder="Motor vehicle repairs" />
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="assistantName">What should your assistant be called? <span className="font-normal text-muted-foreground">(optional)</span></Label>
+          <Input id="assistantName" name="assistantName" maxLength={40} placeholder="Ama" />
+          <p className="text-xs text-muted-foreground">Your bot and your Business AI answer to this name. Say it and they know you mean them. Leave it blank and we&apos;ll pick one.</p>
+        </div>
         <Area label="In one sentence, what does your business do?" name="oneLiner" rows={2} max={300}
           help="Keep it to one sentence. The bot uses this to introduce you."
           example="We service and repair petrol and diesel vehicles for private owners in Harare."

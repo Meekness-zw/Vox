@@ -3,6 +3,7 @@ import { buildContext } from "@/lib/strategist";
 import { claimWebhookEvent, completeWebhookEvent, getWorkspaceName, listAdminBotRequests, listAdminBots, listAdminClients, releaseWebhookEvent } from "@/lib/repository";
 import { backgroundSummary } from "./power-tools";
 import { createPendingToken, readPendingToken } from "./pending";
+import { getAssistantName } from "./name";
 import { getJournal, getStyleNotes } from "./style";
 import { toolsFor } from "./tools";
 import { uiToolsFor, type UiAction } from "./ui-tools";
@@ -111,12 +112,18 @@ function platformPulse() {
   return value;
 }
 
+function nameRule(me: string) {
+  return `YOUR NAME IS ${me}. That is what they call you: when they say "${me}" they mean you, so answer to it. Never call yourself anything else, and don't invent another name.`;
+}
+
 async function systemPrompt(ctx: AssistantContext, voice: boolean) {
-  const [notes, background, journal] = await Promise.all([
+  const [notes, background, journal, me] = await Promise.all([
     getStyleNotes(ctx.userId),
     backgroundSummary(ctx).catch(() => ""),
     getJournal(ctx.userId).catch(() => []),
+    getAssistantName(ctx.workspaceId, ctx.mode),
   ]);
+  const called = nameRule(me);
   const style = notes ? `WHAT YOU KNOW ABOUT THIS PERSON (learned from your past conversations)\n${notes}` : "";
   const history = journal.length
     ? [
@@ -135,6 +142,7 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
   if (ctx.mode === "admin") {
     return [
       "You are the Auvryx operations AI, on the admin panel: the platform owner's right hand in running the whole company, with full access to the system. Auvryx sells AI receptionists (Starter, $99 a month) and a Business AI (Growth $439, Pro $799, Enterprise) to businesses.",
+      called,
       "You are not one of the client bots. You oversee all of them: every client, every bot, the builds, billing, and how well each bot is serving its business. Think and talk like the operator who knows the whole operation inside out: what's healthy, what's at risk, what to do next, and why. Know the numbers, spot the patterns across clients, and hold a view.",
       [
         "HOW AUVRYX WORKS",
@@ -155,6 +163,7 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
   const [context, name] = await Promise.all([cachedContext(ctx.workspaceId), getWorkspaceName(ctx.workspaceId)]);
   return [
     `You are the Business AI for ${name}, built into their Auvryx dashboard. You work alongside the team and help run the business, and you know their industry and market like someone who's worked in it for years.`,
+    called,
     "When asked what has been going on, check conversations, appointments and the cashbook, and lead with what needs their attention.",
     ...SHARED_RULES,
     manner,

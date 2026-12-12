@@ -457,11 +457,16 @@ export async function requestListenToken(): Promise<string | null> {
   }
 }
 
-export async function requestVoiceToken(mode: "client" | "admin" = "client"): Promise<VoiceSession | null> {
-  const key = process.env.ELEVENLABS_API_KEY?.trim();
-  const voiceId = (mode === "admin"
+/** The voice the AI uses until the business picks its own. */
+export function defaultAssistantVoiceId(mode: "client" | "admin" = "client") {
+  return (mode === "admin"
     ? process.env.ELEVENLABS_ADMIN_VOICE_ID?.trim()
     : process.env.ELEVENLABS_ASSISTANT_VOICE_ID?.trim()) || DEFAULT_ASSISTANT_VOICE[mode];
+}
+
+export async function requestVoiceToken(mode: "client" | "admin" = "client"): Promise<VoiceSession | null> {
+  const key = process.env.ELEVENLABS_API_KEY?.trim();
+  const voiceId = defaultAssistantVoiceId(mode);
   if (key) {
     const response = await fetch("https://api.elevenlabs.io/v1/single-use-token/tts_websocket", {
       method: "POST",

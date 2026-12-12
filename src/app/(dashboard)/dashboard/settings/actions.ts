@@ -7,6 +7,8 @@ import { requireSession } from "@/lib/auth/session-cookies";
 import {
   addAuditEvent,
   createTeamInvitation,
+  listAgents,
+  upsertAgent,
   findUserByEmail,
   revokeTeamInvitation,
   getWorkspaceWhatsAppSenderSid,
@@ -20,6 +22,7 @@ import { encryptSecret } from "@/lib/token-crypto";
 import { assertPublicUrl } from "@/lib/public-url";
 import { safeImageUrl } from "@/lib/media-url";
 import { updateWhatsAppSenderProfile } from "@/lib/twilio-admin";
+import { cleanAssistantName, getChosenAssistantName, setAssistantName, swapName } from "@/lib/assistant/name";
 
 async function requireManager() {
   const session = await requireSession();
@@ -166,4 +169,30 @@ export async function saveWhatsAppProfile(formData: FormData) {
     });
   }
   revalidatePath("/dashboard/settings");
+}
+
+/**
+ * Name the business's AI. The bot is renamed too (greeting and instructions
+ * included), so customers and the team meet the same assistant by name.
+ */
+export async function saveAssistantName(formData: FormData) {
+  const session = await requireManager();
+  const name = cleanAssistantName(formData.get("assistantName"));
+  const agents = await listAgents(session.workspaceId);
+  const previous = (await getChosenAssistantName(session.workspaceId)) ?? (agents.length === 1 ? agents[0].name : "");
+  await setAssistantName(session.workspaceId, name);
+  if (name && previous) {
+    for (const agent of agents.filter((a) => a.name === previous || agents.length === 1)) {
+      const from = agent.name;
+      await upsertAgent({
+        ...agent,
+        name,
+        personality: swapName(agent.personality, from, name),
+        systemPrompt: swapName(agent.systemPrompt, from, name),
+        greeting: swapName(agent.greeting, from, name),
+      }, session.workspaceId);
+    }
+  }
+  await addAuditEvent(session.workspaceId, session.email, "assistant.renamed", { name: name ?? "(default)" }).catch(() => undefined);
+  revalidatePath("/dashboard", "layout");
 }

@@ -6,7 +6,11 @@ import type { VoiceOption } from "@/lib/python-bot";
 import { apiFetch } from "@/lib/assistant/client-auth";
 import { cn } from "@/lib/utils";
 
-/** How a user likes their AI drop to look. Saved on this device. */
+/**
+ * How a user likes their AI drop to look, saved on this device. The voice is
+ * the exception: it belongs to the business, so it's shared by every device
+ * and every place the AI speaks (see useSharedVoice).
+ */
 export type DropStyle = {
   tint: string;
   accent: string;
@@ -91,8 +95,62 @@ export function useDropStyle(): [DropStyle, (patch: Partial<DropStyle> | null) =
     if (patch === null) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, JSON.stringify({ ...style, ...patch }));
     window.dispatchEvent(new Event(CHANGED));
+    // A new voice is the business's new voice, everywhere.
+    if (patch === null) void shareVoice(null);
+    else if ("voiceId" in patch) void shareVoice({ ...style, ...patch });
   };
   return [style, update];
+}
+
+function writeLocal(patch: Partial<DropStyle>) {
+  localStorage.setItem(KEY, JSON.stringify({ ...parse(localStorage.getItem(KEY)), ...patch }));
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+/** Save the voice for the whole business (only the Owner or an Admin can). */
+async function shareVoice(style: DropStyle | null) {
+  await apiFetch("/api/assistant/voice-choice", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(style?.voiceId
+      ? { id: style.voiceId, name: style.voiceName, gender: style.voiceGender }
+      : { reset: true }),
+  }).catch(() => undefined);
+}
+
+type SharedVoice = {
+  chosen: { id: string; name: string; gender: DropStyle["voiceGender"] } | null;
+  defaultId: string;
+  canChange: boolean;
+};
+
+/**
+ * Keeps this device on the business's one voice, and returns the default
+ * voice to use when none is chosen. A voice picked on this device before
+ * voices were shared becomes the business's voice, if they may set it.
+ */
+export function useSharedVoice(): string {
+  const [defaultId, setDefaultId] = useState("");
+  useEffect(() => {
+    let live = true;
+    apiFetch("/api/assistant/voice-choice")
+      .then((r) => (r.ok ? (r.json() as Promise<SharedVoice>) : null))
+      .then((data) => {
+        if (!live || !data) return;
+        setDefaultId(data.defaultId || "");
+        const mine = parse(localStorage.getItem(KEY));
+        if (data.chosen) {
+          if (data.chosen.id !== mine.voiceId) {
+            writeLocal({ voiceId: data.chosen.id, voiceName: data.chosen.name, voiceGender: data.chosen.gender });
+          }
+        } else if (mine.voiceId && data.canChange) {
+          void shareVoice(mine);
+        }
+      })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  return defaultId;
 }
 
 /** CSS variables the drop reads (see .water-drop in globals.css). */

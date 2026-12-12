@@ -4,6 +4,7 @@ import { assistantContextFor, baseContextFor } from "@/lib/assistant/access";
 import { orientationAgentFor } from "@/lib/assistant/orientation";
 import { resolveElevenLabsVoiceId } from "@/lib/voice/elevenlabs-voices";
 import { requestVoiceToken } from "@/lib/python-bot";
+import { getAssistantVoice } from "@/lib/assistant/voice-choice";
 
 /**
  * A single-use token for the orb's live ElevenLabs voice. The browser opens
@@ -26,6 +27,9 @@ export async function POST(req: Request) {
   }
   const voice = await requestVoiceToken(agent ? "client" : ctx.mode);
   if (voice && agent?.voice) voice.voiceId = resolveElevenLabsVoiceId(agent.voice);
+  // Everywhere else, the one voice the business chose for its AI.
+  const chosen = voice && !agent ? await getAssistantVoice(ctx.workspaceId) : null;
+  if (voice && chosen) voice.voiceId = chosen.id;
   if (!voice) return Response.json({ error: "voice_unavailable" }, { status: 503 });
   return Response.json(voice, { headers: { "cache-control": "no-store" } });
 }

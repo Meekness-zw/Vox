@@ -86,6 +86,8 @@ export async function askStrategist(input: {
   allowWebSearch?: boolean;
   /** "meeting": the reply is read aloud in the meeting room. */
   style?: "chat" | "meeting";
+  /** What the AI is called (Charlie on the admin, the business's own name otherwise). */
+  assistantName?: string;
 }): Promise<StrategistAnswer> {
   const messages = input.messages
     .filter((message) => message.content.trim().length > 0)
@@ -98,7 +100,9 @@ export async function askStrategist(input: {
   const context = await buildContext(input.workspaceId);
   return requestStrategistReply({
     messages,
-    businessContext: context.businessContext,
+    businessContext: input.assistantName
+      ? `YOUR NAME IS ${input.assistantName}. When they say "${input.assistantName}" they mean you. Never call yourself anything else, even if earlier messages did.\n\n${context.businessContext}`
+      : context.businessContext,
     financialSummary: context.financialSummary,
     operationsSummary: input.style === "meeting"
       ? `${context.operationsSummary}\n\n${MEETING_STYLE}`

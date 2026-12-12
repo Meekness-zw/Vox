@@ -2,6 +2,7 @@ import { requireFinancialManager } from "@/lib/auth/session-cookies";
 import { isVoxAdmin } from "@/lib/admin";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
 import { askStrategist, MAX_STRATEGIST_TURNS } from "@/lib/strategist";
+import { getAssistantName } from "@/lib/assistant/name";
 import type { BotMessage } from "@/lib/python-bot";
 import { BusinessAiLockedError, workspaceHasBusinessAi } from "@/lib/entitlements";
 import { appendStrategistMessage, listStrategistMessages } from "@/lib/social-automation";
@@ -106,6 +107,10 @@ export async function POST(req: Request) {
       messages,
       allowWebSearch: body.allowWebSearch === true,
       style: meeting ? "meeting" : "chat",
+      // The admin is always talking to their own assistant, even about a client.
+      assistantName: isVoxAdmin(session.email)
+        ? await getAssistantName(session.workspaceId, "admin")
+        : await getAssistantName(workspaceId, "client"),
     });
     await appendStrategistMessage({
       workspaceId, userId: session.userId, role: "assistant", content: answer.reply,

@@ -10,7 +10,7 @@ import { apiFetch } from "@/lib/assistant/client-auth";
 import { Ears, type Heard } from "@/lib/assistant/ears";
 import { playThroughCallAudio } from "@/lib/assistant/echo-route";
 import type { UiAction } from "@/lib/assistant/ui-tools";
-import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, type DropStyle } from "./drop-style";
+import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, useSharedVoice, type DropStyle } from "./drop-style";
 
 const floatSizeFor = (style: DropStyle) => dropSizes(style)[0] + 8;
 import { cn } from "@/lib/utils";
@@ -168,11 +168,14 @@ const LABEL: Record<Status, string> = {
 export function AssistantOrb({
   mode,
   firstName,
+  assistantName,
   embedded = false,
   stage,
 }: {
   mode: AssistantMode;
   firstName: string;
+  /** What the AI is called, e.g. Charlie. */
+  assistantName?: string;
   /** On a client's own dashboard (inside our iframe), not in Auvryx itself. */
   embedded?: boolean;
   /** Run a bot's orientation meeting instead of the dashboard AI. */
@@ -190,12 +193,15 @@ export function AssistantOrb({
   const [transcript, setTranscript] = useState(false);
   /** The drop's look, chosen by the user. */
   const [dropStyle, setDropStyle] = useDropStyle();
+  /** The business's one voice, kept the same on every device. */
+  const sharedDefault = useSharedVoice();
   const [customizing, setCustomizing] = useState(false);
   /** The voice they picked in Customize (empty: the default voice). */
   const chosenVoice = useRef("");
   /** Their default voice (Jessica for clients, Charlie for the admin), from the voice token. */
   const defaultVoice = useRef("");
   useEffect(() => { chosenVoice.current = dropStyle.voiceId; }, [dropStyle.voiceId]);
+  useEffect(() => { if (sharedDefault && !defaultVoice.current) defaultVoice.current = sharedDefault; }, [sharedDefault]);
   /** A document the AI has put on screen. */
   const [viewer, setViewer] = useState<{ href: string; title: string } | null>(null);
   /** On their own dashboard, Auvryx pages open in a new tab, from a link they tap. */
@@ -287,7 +293,8 @@ export function AssistantOrb({
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [turns, interim, pending]);
 
-  const title = mode === "admin" ? "Operations AI" : "Your Business AI";
+  const title = assistantName || (mode === "admin" ? "Operations AI" : "Your Business AI");
+  const talkTo = assistantName ? `Talk to ${assistantName}` : `Talk to ${title.toLowerCase()}`;
 
   const addTurn = (turn: Omit<Turn, "id">) => {
     const next = [...turnsRef.current, { ...turn, id: (turnId.current += 1) }];
@@ -1420,8 +1427,8 @@ export function AssistantOrb({
           onClick={openOrb}
           onPointerEnter={prefetchVoice}
           onFocus={prefetchVoice}
-          aria-label={`Talk to ${title.toLowerCase()}`}
-          title={`Talk to ${title.toLowerCase()}`}
+          aria-label={talkTo}
+          title={talkTo}
           style={vars}
           className={cn("group fixed z-50 flex items-center gap-3", bottom, corner, left && "flex-row-reverse")}
         >

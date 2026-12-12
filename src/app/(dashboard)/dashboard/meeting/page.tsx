@@ -8,6 +8,8 @@ import { getAnalytics } from "@/lib/analytics";
 import { getBookkeepingSummary } from "@/lib/business-operations";
 import { formatMinorMoney } from "@/lib/currency";
 import { getWorkspaceName } from "@/lib/repository";
+import { isVoxAdmin } from "@/lib/admin";
+import { getAssistantName } from "@/lib/assistant/name";
 import { formatNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -29,10 +31,11 @@ export default async function MeetingPage() {
     );
   }
 
-  const [analytics, books, businessName] = await Promise.all([
+  const [analytics, books, businessName, assistantName] = await Promise.all([
     getAnalytics(session.workspaceId),
     getBookkeepingSummary(session.workspaceId).catch(() => undefined),
     getWorkspaceName(session.workspaceId),
+    getAssistantName(session.workspaceId, isVoxAdmin(session.email) ? "admin" : "client"),
   ]);
   const { kpis } = analytics;
   const money = (cents: number) => (books ? formatMinorMoney(cents, books.currency) : "");
@@ -41,6 +44,7 @@ export default async function MeetingPage() {
   // owner can tap to steer the meeting there.
   const report: MeetingReport = {
     businessName,
+    assistantName,
     demo: !analytics.live,
     topics: [
       {

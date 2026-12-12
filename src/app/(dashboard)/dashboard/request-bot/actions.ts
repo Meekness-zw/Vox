@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { requireWorkspaceManager } from "@/lib/auth/session-cookies";
+import { cleanAssistantName, setAssistantName } from "@/lib/assistant/name";
 import { createBotRequestWithCompanyProfile, getWorkspaceSubscription } from "@/lib/repository";
 import type { BotRequest } from "@/lib/types";
 import { isValidBusinessSchedule, isValidTimezone } from "@/lib/business-schedule";
@@ -77,6 +78,12 @@ export async function submitBotRequest(
   if (!phone("companyPhone") || !phone("transferPhone") || !phone("whatsappPhone")) {
     return { error: "Please enter valid company, transfer, and WhatsApp numbers with country codes." };
   }
+  let assistantName: string | null;
+  try {
+    assistantName = cleanAssistantName(value("assistantName"));
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Please check your assistant's name." };
+  }
   const subscription = await getWorkspaceSubscription(session.workspaceId);
   const isPaid = subscription.status === "active";
   const request: BotRequest = {
@@ -120,6 +127,7 @@ export async function submitBotRequest(
     businessSchedule,
     updatedAt: now,
   });
+  if (assistantName) await setAssistantName(session.workspaceId, assistantName);
   redirect(isPaid
     ? "/dashboard/request-bot?submitted=1"
     : `/dashboard/billing?required=1&botRequest=${request.id}`);

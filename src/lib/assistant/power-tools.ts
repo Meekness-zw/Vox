@@ -1,4 +1,5 @@
 import { ingestSource } from "@/lib/rag";
+import { cleanAssistantName, setAssistantName } from "./name";
 import {
   addAuditEvent,
   createBotRequest,
@@ -75,6 +76,7 @@ const onboardClient: AssistantTool = {
     type: "object",
     properties: {
       businessName: { type: "string" },
+      assistantName: { type: "string", description: "What the client wants to call their AI (their bot answers to it), if they said" },
       ownerName: { type: "string" },
       ownerEmail: { type: "string" },
       plan: { type: "string", enum: [...PAID_PLANS] },
@@ -114,7 +116,9 @@ const onboardClient: AssistantTool = {
     const now = new Date().toISOString();
     const field = (key: string, fallback: string, max = 4000) => text(args, key, { max }) || fallback;
 
+    const assistantName = cleanAssistantName(text(args, "assistantName", { max: 40 }));
     const workspaceId = await createClientWorkspace(businessName);
+    if (assistantName) await setAssistantName(workspaceId, assistantName);
     await updateWorkspaceSubscription({ workspaceId, plan, status: paid ? "active" : "free" });
     const profile: CompanyProfile = {
       workspaceId,

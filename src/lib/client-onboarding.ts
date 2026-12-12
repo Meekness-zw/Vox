@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { getChosenAssistantName, swapName } from "@/lib/assistant/name";
 import { Resend } from "resend";
 import { sql } from "@/lib/db";
 import { ingestSource } from "@/lib/rag";
@@ -96,17 +97,20 @@ export async function buildBotForRequest(requestId: string): Promise<{ agent: Ag
       tone: request.tone,
       escalation: request.escalation,
     });
+    // The client named their assistant: the bot answers to that name, everywhere.
+    const chosen = await getChosenAssistantName(request.workspaceId);
+    const rename = (value: string) => (chosen ? swapName(value, built.name, chosen) : value);
     const agentId = request.agentId ?? `ag_${crypto.randomUUID()}`;
     const agent: Agent = {
       id: agentId,
-      name: built.name,
+      name: chosen || built.name,
       type: request.channels.includes("Phone calls") ? "voice" : "chat",
       status: "draft",
       language: request.languages,
       voice: "Micheal — calm, professional",
-      personality: built.personality,
-      systemPrompt: built.systemPrompt,
-      greeting: built.greeting,
+      personality: rename(built.personality),
+      systemPrompt: rename(built.systemPrompt),
+      greeting: rename(built.greeting),
       businessHours: request.businessHours,
       escalation: request.escalation,
       createdAt: new Date().toISOString(),

@@ -6,6 +6,7 @@ import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent
 import { after } from "next/server";
 import { learnStyle, reflectOnConversation, shouldLearn } from "@/lib/assistant/style";
 import { judgeInterjection } from "@/lib/assistant/interjection";
+import { getAssistantName } from "@/lib/assistant/name";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
 
 // Long enough for background work (a bot build) started from a confirmed task.
@@ -57,6 +58,7 @@ export async function POST(req: Request) {
       aiSaying: str(i.aiSaying),
       lastRequest: str(i.lastRequest),
       busy: i.busy === "thinking" ? "thinking" : "speaking",
+      name: await getAssistantName(ctx.workspaceId, ctx.mode).catch(() => undefined),
     }).catch(() => "answer" as const);
     return Response.json({ kind }, { headers: { "cache-control": "no-store" } });
   }
