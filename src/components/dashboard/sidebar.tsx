@@ -16,6 +16,7 @@ import {
   LifeBuoy,
   LogOut,
   ClipboardPlus,
+  Rocket,
   ShieldCheck,
   Boxes,
   UsersRound,
@@ -73,12 +74,15 @@ export function Sidebar({
   role,
   admin = false,
   businessAi = false,
+  supporting = false,
 }: {
   user: { name: string; email: string };
   role?: string;
   admin?: boolean;
   /** Whether the workspace's plan includes the Business AI. */
   businessAi?: boolean;
+  /** The Auvryx admin is inside this client's workspace: show the setup checklist. */
+  supporting?: boolean;
 }) {
   const pathname = usePathname();
   const initials = user.name
@@ -112,6 +116,7 @@ export function Sidebar({
         <Logo />
       </div>
       <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
+        {supporting && <SidebarItem href="/dashboard/setup" label="Setup" icon={Rocket} active={isActive("/dashboard/setup")} />}
         <SidebarItem href="/dashboard/request-bot" label="Request a bot" icon={ClipboardPlus} active={isActive("/dashboard/request-bot")} />
         {visibleNav.map((item) => (
           <SidebarItem key={item.href} {...item} active={isActive(item.href, item.exact)} locked={Boolean(item.businessAi) && !businessAi} />
@@ -161,6 +166,7 @@ export function Sidebar({
       </div>
     </aside>
     <nav aria-label="Mobile dashboard navigation" className="glass fixed inset-x-2 bottom-2 z-50 flex h-16 overflow-x-auto rounded-[1.5rem] px-1 lg:hidden">
+      {supporting && <MobileSidebarItem href="/dashboard/setup" label="Setup" icon={Rocket} active={isActive("/dashboard/setup")} />}
       <MobileSidebarItem href="/dashboard/request-bot" label="Request bot" icon={ClipboardPlus} active={isActive("/dashboard/request-bot")} />
       {visibleNav.map((item) => <MobileSidebarItem key={item.href} {...item} active={isActive(item.href, item.exact)} />)}
       {adminNav.map((item) => <MobileSidebarItem key={item.href} {...item} active={isActive(item.href)} />)}

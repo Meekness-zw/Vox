@@ -128,7 +128,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
         <DashboardDropCard embed={dropEmbed} eligible={dropEligible} canManage={canManageDrop} appUrl={appUrl} />
 
-        <Card><CardHeader><CardTitle className="flex items-center gap-2"><Code2 className="size-4 text-primary" />Website chat widget</CardTitle>
+        <Card id="website"><CardHeader><CardTitle className="flex items-center gap-2"><Code2 className="size-4 text-primary" />Website chat widget</CardTitle>
           <p className="text-sm text-muted-foreground">Paste this before the closing body tag on the client website.</p></CardHeader>
           <CardContent>{widget ? <div className="space-y-4"><textarea readOnly value={widgetCode} className="h-24 w-full rounded-lg border bg-muted p-3 font-mono text-xs" />
             <form action={saveWidgetSettings} className="grid gap-3 sm:grid-cols-2">

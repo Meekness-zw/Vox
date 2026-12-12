@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Download, ExternalLink, FileSpreadsheet, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
@@ -216,6 +217,8 @@ export function AssistantOrb({
   const [open, setOpen] = useState(false);
   /** The written transcript only shows when they ask for it. */
   const [transcript, setTranscript] = useState(false);
+  /** In the browser (not server rendering): the drop can go straight onto the screen. */
+  const onScreen = useSyncExternalStore(noSubscribe, () => true, () => false);
   /** The drop's look, chosen by the user. */
   const [dropStyle, setDropStyle] = useDropStyle();
   /** The business's one voice, kept the same on every device. */
@@ -1564,7 +1567,7 @@ export function AssistantOrb({
     );
   }
 
-  return (
+  const floating = (
     <>
       {/* The orb */}
       {!open && (
@@ -1865,6 +1868,9 @@ export function AssistantOrb({
       )}
     </>
   );
+  // Straight onto the screen, outside the page: nothing the page does
+  // (scrolling, animations, transforms) can carry the drop along with it.
+  return onScreen ? createPortal(floating, document.body) : floating;
 }
 
 const chatIcon = "rounded-full p-2 text-ink/55 transition-colors hover:bg-white/80 hover:text-ink";

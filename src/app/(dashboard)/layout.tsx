@@ -34,7 +34,7 @@ export default async function DashboardLayout({
   return (
     <div className="app-glass relative isolate flex min-h-screen bg-canvas">
       <GlassBackdrop />
-      <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.actingAsWorkspace ? undefined : session.email)} />
+      <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} supporting={Boolean(session.actingAsWorkspace)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.actingAsWorkspace ? undefined : session.email)} />
       <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">
         {session.actingAsWorkspace && (
           <div role="status" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/95 px-4 py-3 text-amber-950 shadow-sm sm:mx-4 lg:ml-0">
@@ -42,9 +42,12 @@ export default async function DashboardLayout({
               <p className="text-sm font-semibold">Admin support access · {await getWorkspaceName(session.workspaceId)}</p>
               <p className="mt-0.5 text-xs text-amber-900/80">You are using your Auvryx administrator account in this client workspace. Changes are recorded in its audit log.</p>
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+            <a href="/dashboard/setup" className="rounded-full bg-amber-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-950">Setup checklist</a>
             <form action={endClientSupportSession}>
               <button type="submit" className="rounded-full border border-amber-900/20 bg-white px-4 py-2 text-xs font-semibold transition hover:bg-amber-100">Return to Auvryx admin</button>
             </form>
+            </div>
           </div>
         )}
         {children}
