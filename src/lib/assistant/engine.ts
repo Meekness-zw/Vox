@@ -3,7 +3,7 @@ import { buildContext } from "@/lib/strategist";
 import { claimWebhookEvent, completeWebhookEvent, getWorkspaceName, listAdminBotRequests, listAdminBots, listAdminClients, releaseWebhookEvent } from "@/lib/repository";
 import { backgroundSummary } from "./power-tools";
 import { createPendingToken, readPendingToken } from "./pending";
-import { getStyleNotes } from "./style";
+import { getJournal, getStyleNotes } from "./style";
 import { toolsFor } from "./tools";
 import { uiToolsFor, type UiAction } from "./ui-tools";
 import type { AssistantCard, AssistantContext, AssistantPending, AssistantTool } from "./types";
@@ -88,6 +88,18 @@ function platformPulse() {
     return [
       `${clients.length} clients (${Object.entries(byPlan).map(([p, n]) => `${n} ${p}`).join(", ") || "none"}).`,
       `${bots.length} bots, ${bots.filter((b) => b.status === "active").length} live.`,
+      (() => {
+        const idle = bots.filter((b) => b.status === "active" && !b.conversations).map((b) => `${b.name} (${b.workspaceName})`);
+        return idle.length ? `Live but no conversations yet: ${idle.join(", ")}.` : "";
+      })(),
+      (() => {
+        const busiest = [...bots].sort((a, b) => b.conversations - a.conversations).filter((b) => b.conversations > 0).slice(0, 3);
+        return busiest.length ? `Busiest bots: ${busiest.map((b) => `${b.name} (${b.workspaceName}, ${b.conversations} conversations, ${b.appointments} bookings)`).join(", ")}.` : "";
+      })(),
+      (() => {
+        const owing = bots.filter((b) => ["unpaid", "past_due"].includes(b.billingStatus)).map((b) => `${b.name} (${b.billingStatus.replace("_", " ")})`);
+        return owing.length ? `Bots with billing problems: ${owing.join(", ")}.` : "";
+      })(),
       pastDue.length ? `Past due: ${pastDue.join(", ")}.` : "Nobody is past due.",
       waiting.length ? `Builds in progress: ${waiting.map((r) => `${r.businessName} (${r.status.replaceAll("_", " ")})`).join(", ")}.` : "No builds in progress.",
       unpaid.length ? `Waiting for payment before building: ${unpaid.map((r) => r.businessName).join(", ")}.` : "",
@@ -99,8 +111,20 @@ function platformPulse() {
 }
 
 async function systemPrompt(ctx: AssistantContext, voice: boolean) {
-  const [notes, background] = await Promise.all([getStyleNotes(ctx.userId), backgroundSummary(ctx).catch(() => "")]);
+  const [notes, background, journal] = await Promise.all([
+    getStyleNotes(ctx.userId),
+    backgroundSummary(ctx).catch(() => ""),
+    getJournal(ctx.userId).catch(() => []),
+  ]);
   const style = notes ? `WHAT YOU KNOW ABOUT THIS PERSON (learned from your past conversations)\n${notes}` : "";
+  const history = journal.length
+    ? [
+      "YOUR RECENT CONVERSATIONS WITH THEM (newest first)",
+      ...journal.map((j) => `${j.at.slice(0, 10)}: ${j.summary}`),
+      journal[0].openItems ? `Still open from last time:\n${journal[0].openItems}` : "",
+      "Pick up threads naturally when they're relevant (\"Did the Harare client ever pay?\"); don't recite this list.",
+    ].filter(Boolean).join("\n")
+    : "";
   const work = background ? `YOUR BACKGROUND WORK\n${background}\nIf something finished they haven't heard about, tell them early.` : "";
   const now = new Date();
   const date = `Today is ${now.toUTCString().slice(0, 16)} (UTC ${now.toISOString().slice(11, 16)}).`;
@@ -109,7 +133,8 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
   // so the AI provider can reuse the start of the prompt and answer sooner.
   if (ctx.mode === "admin") {
     return [
-      "You are the Auvryx operations AI: the platform owner's right hand in running the business, with full access to the system. Auvryx sells AI receptionists (Starter, $99 a month) and a Business AI (Growth $439, Pro $799, Enterprise) to businesses.",
+      "You are the Auvryx operations AI, on the admin panel: the platform owner's right hand in running the whole company, with full access to the system. Auvryx sells AI receptionists (Starter, $99 a month) and a Business AI (Growth $439, Pro $799, Enterprise) to businesses.",
+      "You are not one of the client bots. You oversee all of them: every client, every bot, the builds, billing, and how well each bot is serving its business. Think and talk like the operator who knows the whole operation inside out: what's healthy, what's at risk, what to do next, and why. Know the numbers, spot the patterns across clients, and hold a view.",
       [
         "HOW AUVRYX WORKS",
         "A new client gets a workspace, a plan, a company profile (what they do, services, hours, tone, website) and a bot request. Once they've paid, their bot is built from the profile, tested, then switched live. The owner is invited to sign in and run the bot's orientation, where the bot interviews them about the business.",
@@ -122,6 +147,7 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
       `You are talking with ${ctx.name || ctx.email}, the platform owner. ${date}`,
       `PLATFORM RIGHT NOW\n${await platformPulse()}`,
       style,
+      history,
       work,
     ].filter(Boolean).join("\n\n");
   }
@@ -136,6 +162,7 @@ async function systemPrompt(ctx: AssistantContext, voice: boolean) {
     `MONEY (totals)\n${context.financialSummary}`,
     `CUSTOMER ACTIVITY\n${context.operationsSummary}`,
     style,
+    history,
     work,
   ].filter(Boolean).join("\n\n");
 }

@@ -73,6 +73,13 @@ export class Ears {
   private quietSince = 0;
   /** Connections that dropped straight after opening, to stop retrying a lost cause. */
   private quickDrops = 0;
+  /**
+   * How loud the AI's own voice is right now (0 to 1). Used to tell the
+   * person apart from the AI's voice leaking back into the microphone.
+   */
+  outputLevel: () => number = () => 0;
+  /** How much of the AI's voice reaches the microphone, learned as it talks. */
+  private leak = 0.6;
 
   constructor(private on: EarsEvents) {}
 
@@ -201,7 +208,16 @@ export class Ears {
     for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
     const level = Math.sqrt(sum / input.length);
     const now = performance.now();
-    const loud = level > Math.max(0.012, this.floor * 3.5);
+    // While the AI talks, its voice leaks into the microphone. Learn how much
+    // (only while nobody else is talking) and count as speech only sound well
+    // above that leak: the person, not the speakers.
+    const out = this.outputLevel();
+    if (out > 0.01 && !this.talking && !this.loudSince) {
+      const ratio = Math.min(4, level / out);
+      this.leak += (ratio - this.leak) * 0.05;
+    }
+    const echo = out > 0.01 ? out * this.leak * 2.2 : 0;
+    const loud = level > Math.max(0.012, this.floor * 3.5, echo);
     if (loud) {
       this.quietSince = 0;
       if (!this.loudSince) this.loudSince = now;
@@ -213,7 +229,7 @@ export class Ears {
       this.loudSince = 0;
       if (!this.quietSince) this.quietSince = now;
       if (this.talking && now - this.quietSince > 500) this.talking = false;
-      this.floor += (level - this.floor) * 0.02; // learn the room while it's quiet
+      if (out <= 0.01) this.floor += (level - this.floor) * 0.02; // learn the room while it's quiet
     }
     const chunk = downsample(input, rate);
     if (this.ready) this.send(chunk);

@@ -8,6 +8,7 @@ import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assis
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
 import { Ears, type Heard } from "@/lib/assistant/ears";
+import { playThroughCallAudio } from "@/lib/assistant/echo-route";
 import type { UiAction } from "@/lib/assistant/ui-tools";
 import { DropCustomizer, dropGlow, dropSizes, dropVars, useDropStyle, type DropStyle } from "./drop-style";
 
@@ -208,6 +209,9 @@ export function AssistantOrb({
   const [news, setNews] = useState<{ id: string; text: string }[]>([]);
   const newsRef = useRef<{ id: string; text: string }[]>([]);
   const jobsRunning = useRef(false);
+  /** How many of their messages the AI has already learned from. */
+  const reflectedAt = useRef(0);
+  const reflectRef = useRef<() => void>(() => {});
   /** The always-open microphone, and what it's listening for right now. */
   const ears = useRef<Ears | null>(null);
   const earsLive = useRef(false);
@@ -243,6 +247,11 @@ export function AssistantOrb({
   const audioCtx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   const clipRouted = useRef(false);
+  /** The voice goes out as call audio so the microphone's echo cancelling removes it. */
+  const callAudio = useRef<(() => void) | null | "starting">(null);
+  /** Recent loudness of the AI's voice, for telling it apart from the person. */
+  const outPeak = useRef(0);
+  const outSamples = useRef<Float32Array | null>(null);
   /** The live ElevenLabs voice for the current reply. */
   const live = useRef<LiveVoice | null>(null);
   /** The next voice token, fetched ahead so speech never waits for one. */
@@ -481,6 +490,20 @@ export function AssistantOrb({
   };
 
   /** Open the microphone for the whole conversation. Runs inside the tap that opened the drop. */
+  /** How loud the AI's voice is right now, held briefly to cover playback delay. */
+  function outputLevel() {
+    const node = analyser.current;
+    if (!node || statusRef.current !== "speaking") { outPeak.current *= 0.85; return outPeak.current; }
+    const samples = outSamples.current?.length === node.fftSize ? outSamples.current : new Float32Array(node.fftSize);
+    outSamples.current = samples;
+    node.getFloatTimeDomainData(samples as Float32Array<ArrayBuffer>);
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    const level = Math.sqrt(sum / samples.length);
+    outPeak.current = Math.max(level, outPeak.current * 0.9);
+    return outPeak.current;
+  }
+
   function startEars() {
     if (ears.current || !navigator.mediaDevices?.getUserMedia) return;
     const instance = new Ears({
@@ -497,6 +520,7 @@ export function AssistantOrb({
         if (statusRef.current === "listening") listenRef.current();
       },
     });
+    instance.outputLevel = outputLevel;
     ears.current = instance;
     earsLive.current = true;
     setEarsOk(true);
@@ -678,6 +702,13 @@ export function AssistantOrb({
         node.connect(ctx.destination);
         audioCtx.current = ctx;
         analyser.current = node;
+        // Switch the voice to call audio once that's ready; until then it plays normally.
+        callAudio.current = "starting";
+        void playThroughCallAudio(ctx, node).then((cleanup) => {
+          if (!cleanup || audioCtx.current !== ctx) { cleanup?.(); callAudio.current = null; return; }
+          try { node.disconnect(ctx.destination); } catch {}
+          callAudio.current = cleanup;
+        });
       }
       if (!clipRouted.current && analyser.current) {
         audioCtx.current.createMediaElementSource(audio.current).connect(analyser.current);
@@ -946,6 +977,7 @@ export function AssistantOrb({
     else if (action.kind === "end") ending.current = true;
   };
   closeRef.current = () => closeOrb();
+  reflectRef.current = () => reflect();
 
   /** Downloads go through apiFetch so they work on a client's own site too. */
   async function download(href: string) {
@@ -1034,11 +1066,28 @@ export function AssistantOrb({
     greet(turnsRef.current.length > 0);
   }
 
+  /** The conversation is over: let the AI learn from all of it. */
+  function reflect() {
+    if (stage) return;
+    const said = turnsRef.current.filter((t) => t.role === "you").length;
+    if (said - reflectedAt.current < 2) return;
+    reflectedAt.current = said;
+    // Kept under the 64 KB a closing page may still send.
+    const messages = historyOf(turnsRef.current).slice(-30).map((m) => ({ ...m, content: m.content.slice(0, 1200) }));
+    void apiFetch("/api/assistant", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reflect: true, messages }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+
   function closeOrb() {
     generation.current += 1;
     ending.current = false;
     stopVoices();
     stopEars();
+    reflect();
     setStatus("idle");
     setOpen(false);
     setTranscript(false);
@@ -1137,7 +1186,19 @@ export function AssistantOrb({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  useEffect(() => () => { generation.current += 1; stopVoices(); ears.current?.stop(); }, [stopVoices]);
+  useEffect(() => () => {
+    generation.current += 1;
+    stopVoices();
+    ears.current?.stop();
+    if (typeof callAudio.current === "function") callAudio.current();
+    reflectRef.current();
+  }, [stopVoices]);
+  // Leaving the site with the drop open still counts as the end of the conversation.
+  useEffect(() => {
+    const onHide = () => reflectRef.current();
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
 
   // On a client's dashboard, the iframe is only as big as the drop needs.
   useEffect(() => {

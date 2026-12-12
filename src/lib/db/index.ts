@@ -557,6 +557,18 @@ create table if not exists assistant_profiles (
   updated_at timestamptz not null default now()
 );
 alter table assistant_profiles add column if not exists work_notes text not null default '';
+
+-- After each conversation with the dashboard AI: what was discussed and
+-- decided, and what's still open, so the next conversation picks up from it.
+create table if not exists assistant_journal (
+  id text primary key,
+  user_id text not null,
+  workspace_id text not null,
+  summary text not null,
+  open_items text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists assistant_journal_user_idx on assistant_journal (user_id, created_at desc);
 create unique index if not exists social_connections_id_ws_unique
   on social_connections (id,workspace_id);
 create index if not exists social_connections_ws_idx
@@ -1101,6 +1113,7 @@ alter table assistant_profiles enable row level security;
 alter table dashboard_embeds enable row level security;
 alter table bot_orientations enable row level security;
 alter table assistant_jobs enable row level security;
+alter table assistant_journal enable row level security;
 alter table social_posts enable row level security;
 alter table social_post_targets enable row level security;
 alter table strategist_automation_settings enable row level security;

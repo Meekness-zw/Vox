@@ -49,12 +49,16 @@ tested before the next one starts.
 
 - [x] Thinks and challenges: pushes back on weak plans, brings its own ideas, never repeats the same answer
 - [x] Keeps learning how each person works (decisions, how they handle clients, standing rules), not just how they talk; "remember" saves a note on the spot
+- [x] Remembers past conversations: what was discussed, decided and left open, and picks the threads back up
+- [x] Learns from every conversation when it ends, including how they want answers structured
+- [x] Admin AI knows it oversees the whole operation: idle bots, busiest bots, billing problems, builds
 - [x] Admin: "we have a new client" → sets up the workspace, plan, profile, bot request and owner invite, then builds the bot in the background
 - [x] Background work: the drop announces when it's done (spoken if open, a badge if closed)
 - [x] Edit company profiles, add or delete knowledge, export any records as a spreadsheet
 - [x] Always listening, even while it talks; answers the moment you pause
 - [x] Accurate live transcription (ElevenLabs Scribe); unsure words are flagged so it asks instead of guessing
 - [x] Starts talking over it and it pauses at once; keep talking and it hands over, say "go on" and it carries on
+- [x] Its own voice is cancelled out of the microphone (played as call audio), and the mic tells the person apart from its leaking voice
 - [x] Two speeds: quick answers straight away, real thinking ("let me think that through") only when it's needed
 - [x] Talks about anything: searches the web live for news, markets and what's happening in an industry
 - [x] Careful with anything permanent: checks it's the exact right item, and deletes need a clear "confirm"

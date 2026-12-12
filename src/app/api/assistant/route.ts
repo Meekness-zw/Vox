@@ -4,7 +4,7 @@ import { assistantContextFor, baseContextFor } from "@/lib/assistant/access";
 import { orientationAgentFor, orientationTurn } from "@/lib/assistant/orientation";
 import { assistantTurn, confirmAssistantTask, warmAssistant, type AssistantEvent } from "@/lib/assistant/engine";
 import { after } from "next/server";
-import { learnStyle, shouldLearn } from "@/lib/assistant/style";
+import { learnStyle, reflectOnConversation, shouldLearn } from "@/lib/assistant/style";
 import type { AssistantTurnMessage } from "@/lib/python-bot";
 
 // Long enough for background work (a bot build) started from a confirmed task.
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   const session = await assistantSession(req);
   if (!session) return Response.json({ error: "Please sign in again." }, { status: 401 });
 
-  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown };
+  let body: { messages?: unknown; warm?: unknown; voice?: unknown; confirm?: unknown; orientation?: unknown; reflect?: unknown };
   try {
     body = await req.json() as typeof body;
   } catch {
@@ -47,6 +47,15 @@ export async function POST(req: Request) {
   }
   const messages = (Array.isArray(body.messages) ? body.messages : []) as AssistantTurnMessage[];
   const voice = body.voice === true;
+  // The conversation ended: learn from all of it, in the background.
+  if (body.reflect === true && !orientationAgent) {
+    const conversation = messages.filter(
+      (m): m is AssistantTurnMessage =>
+        Boolean(m) && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && !m.content.startsWith("[TOOL_RESULT]"),
+    ).slice(-40);
+    after(() => reflectOnConversation(ctx, conversation).catch((error) => console.error("Assistant reflection failed", error)));
+    return Response.json({ ok: true }, { status: 202 });
+  }
   if (body.warm === true) {
     await warmAssistant(ctx).catch(() => undefined);
     return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
