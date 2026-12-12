@@ -7,10 +7,13 @@ import { VolumeChart, OutcomeChart } from "@/components/dashboard/charts";
 import { VOLUME_SERIES } from "@/lib/chart-colors";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { listConversations } from "@/lib/repository";
+import { listAgents, listConversations } from "@/lib/repository";
 import { getAnalytics } from "@/lib/analytics";
 import { getSession } from "@/lib/auth/session-cookies";
 import { formatNumber, timeAgo } from "@/lib/utils";
+import { isVoxAdmin } from "@/lib/admin";
+import { getOrientation } from "@/lib/assistant/orientation";
+import { ClientFirstRun } from "@/components/dashboard/client-first-run";
 
 const channelIcon = {
   voice: Phone,
@@ -23,17 +26,32 @@ const channelIcon = {
 
 export const dynamic = "force-dynamic";
 
-export default async function OverviewPage() {
+export default async function OverviewPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const session = await getSession();
+  const { welcome } = await searchParams;
   const [conversations, analytics] = await Promise.all([
     listConversations(session?.workspaceId),
     getAnalytics(session?.workspaceId),
   ]);
+  const isClientManager = Boolean(session && (session.actingAsWorkspace || !isVoxAdmin(session.email)) && ["Owner", "Admin"].includes(session.role ?? ""));
+  const clientAgents = isClientManager && session ? await listAgents(session.workspaceId).catch(() => []) : [];
+  const onboardingAgent = clientAgents.find((agent) => agent.status === "active") ?? clientAgents[0];
+  const orientation = onboardingAgent && session
+    ? await getOrientation(onboardingAgent.id, session.workspaceId)
+    : undefined;
   const { kpis, volume, outcomes } = analytics;
   return (
     <>
       <Topbar title="Overview" />
       <div className="space-y-6 p-4 sm:p-6">
+        {onboardingAgent && orientation && (
+          <ClientFirstRun
+            agentId={onboardingAgent.id}
+            agentName={onboardingAgent.name}
+            orientationStatus={orientation.status}
+            welcome={welcome === "1"}
+          />
+        )}
         {/* KPI row */}
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <StatCard

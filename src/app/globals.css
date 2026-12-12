@@ -4,6 +4,49 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@keyframes page-fade-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.page-fade-in { animation: page-fade-in 360ms cubic-bezier(.2,.7,.25,1) both; }
+
+.liquid-loader {
+  position: relative;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgb(10 10 10 / 8%);
+  border-radius: 50%;
+  background: linear-gradient(145deg, rgb(255 255 255 / 90%), rgb(200 242 74 / 28%));
+  box-shadow: inset 0 1px 4px rgb(255 255 255 / 85%), 0 6px 18px rgb(10 10 10 / 8%);
+}
+
+.liquid-loader i {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-radius: 42% 58% 55% 45%;
+  background: radial-gradient(circle at 32% 28%, #fff 0 5%, #d9f77a 30%, #b3df32 72%, #94c21d 100%);
+  filter: drop-shadow(0 2px 4px rgb(128 170 22 / 24%));
+  animation: loader-liquid 1.8s ease-in-out infinite;
+}
+
+.liquid-loader i:nth-child(2) { animation-delay: -600ms; opacity: .48; transform: scale(.72) translate(9px, 7px); }
+.liquid-loader i:nth-child(3) { animation-delay: -1.2s; opacity: .3; transform: scale(.48) translate(-13px, -10px); }
+
+@keyframes loader-liquid {
+  0%, 100% { border-radius: 42% 58% 55% 45%; transform: rotate(0deg) scale(.78); }
+  50% { border-radius: 58% 42% 43% 57%; transform: rotate(160deg) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-fade-in { animation: none; }
+  .liquid-loader i { animation: none; }
+}
+
 /* ----------------------------------------------------------------------------
    Auvryx design tokens
 ---------------------------------------------------------------------------- */

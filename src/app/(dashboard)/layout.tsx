@@ -7,6 +7,9 @@ import { workspaceHasBusinessAi } from "@/lib/entitlements";
 import { assistantModeFor } from "@/lib/assistant/access";
 import { AssistantOrb } from "@/components/dashboard/assistant-orb";
 import { getAssistantName } from "@/lib/assistant/name";
+import { getWorkspaceName, listAgents } from "@/lib/repository";
+import { getOrientation } from "@/lib/assistant/orientation";
+import { endClientSupportSession } from "./dashboard/admin/clients/support-actions";
 
 export default async function DashboardLayout({
   children,
@@ -15,19 +18,43 @@ export default async function DashboardLayout({
 }) {
   const session = await getSession();
   if (!session) redirect("/login");
-  // The orb: the admin's operations AI, or a paying Growth+ client's Business AI.
+  // The orb: the admin's operations AI, or the selected client's Business AI during support access.
   const assistantMode = await assistantModeFor(session).catch(() => null);
+  const clientAgents = (assistantMode === "client" || session.actingAsWorkspace)
+    ? await listAgents(session.workspaceId).catch(() => [])
+    : [];
+  const orientationAgent = clientAgents.find((agent) => agent.status === "active") ?? clientAgents[0];
+  const orientationState = orientationAgent
+    ? await getOrientation(orientationAgent.id, session.workspaceId)
+    : null;
+  const orientationOffer = orientationAgent && orientationState && orientationState.status !== "done"
+    ? { href: `/dashboard/agents/${orientationAgent.id}/orientation`, botName: orientationAgent.name }
+    : undefined;
 
   return (
     <div className="app-glass relative isolate flex min-h-screen bg-canvas">
       <GlassBackdrop />
-      <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.email)} />
-      <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">{children}</div>
+      <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.actingAsWorkspace ? undefined : session.email)} />
+      <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">
+        {session.actingAsWorkspace && (
+          <div role="status" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/95 px-4 py-3 text-amber-950 shadow-sm sm:mx-4 lg:ml-0">
+            <div>
+              <p className="text-sm font-semibold">Admin support access · {await getWorkspaceName(session.workspaceId)}</p>
+              <p className="mt-0.5 text-xs text-amber-900/80">You are using your Auvryx administrator account in this client workspace. Changes are recorded in its audit log.</p>
+            </div>
+            <form action={endClientSupportSession}>
+              <button type="submit" className="rounded-full border border-amber-900/20 bg-white px-4 py-2 text-xs font-semibold transition hover:bg-amber-100">Return to Auvryx admin</button>
+            </form>
+          </div>
+        )}
+        {children}
+      </div>
       {assistantMode && (
         <AssistantOrb
           mode={assistantMode}
           firstName={session.name?.split(" ")[0] ?? ""}
           assistantName={await getAssistantName(session.workspaceId, assistantMode).catch(() => undefined)}
+          orientationOffer={orientationOffer}
         />
       )}
     </div>

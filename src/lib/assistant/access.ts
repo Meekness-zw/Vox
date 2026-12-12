@@ -6,7 +6,7 @@ import type { AssistantContext, AssistantMode } from "./types";
 /** Roles that may see the business's figures, as for the meeting room. */
 const CLIENT_ROLES = new Set(["Owner", "Admin", "Bookkeeper"]);
 
-type Session = { workspaceId: string; userId: string; email: string; name?: string; role?: string };
+type Session = { workspaceId: string; userId: string; email: string; name?: string; role?: string; actingAsWorkspace?: boolean };
 
 /**
  * Which orb, if any, this person gets:
@@ -15,7 +15,7 @@ type Session = { workspaceId: string; userId: string; email: string; name?: stri
  *   above, paid) AND one of their bots is live and paid for.
  */
 export async function assistantModeFor(session: Session): Promise<AssistantMode | null> {
-  if (isVoxAdmin(session.email)) return "admin";
+  if (isVoxAdmin(session.email) && !session.actingAsWorkspace) return "admin";
   if (!CLIENT_ROLES.has(session.role ?? "")) return null;
   // No email passed: the admin bypass must not apply to clients.
   if (!(await workspaceHasBusinessAi(session.workspaceId))) return null;
@@ -42,7 +42,7 @@ export async function assistantContextFor(session: Session): Promise<AssistantCo
  */
 export function baseContextFor(session: Session): AssistantContext {
   return {
-    mode: isVoxAdmin(session.email) ? "admin" : "client",
+    mode: isVoxAdmin(session.email) && !session.actingAsWorkspace ? "admin" : "client",
     workspaceId: session.workspaceId,
     userId: session.userId,
     email: session.email,

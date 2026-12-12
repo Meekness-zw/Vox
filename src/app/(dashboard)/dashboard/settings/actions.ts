@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth/session-cookies";
+import { isVoxAdmin } from "@/lib/admin";
 import {
   addAuditEvent,
   createTeamInvitation,
@@ -26,6 +27,7 @@ import { cleanAssistantName, getChosenAssistantName, setAssistantName, swapName 
 
 async function requireManager() {
   const session = await requireSession();
+  if (session.actingAsWorkspace && isVoxAdmin(session.email)) return session;
   const user = await findUserByEmail(session.email);
   if (!user || !["Owner", "Admin"].includes(user.role)) throw new Error("Owner or Admin access required");
   return session;

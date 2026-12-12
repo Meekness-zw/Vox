@@ -191,6 +191,7 @@ export function AssistantOrb({
   mode,
   firstName,
   assistantName,
+  orientationOffer,
   embedded = false,
   stage,
 }: {
@@ -198,6 +199,8 @@ export function AssistantOrb({
   firstName: string;
   /** What the AI is called, e.g. Charlie. */
   assistantName?: string;
+  /** Offered once at the start of a client's first Business AI conversation. */
+  orientationOffer?: { href: string; botName: string };
   /** On a client's own dashboard (inside our iframe), not in Auvryx itself. */
   embedded?: boolean;
   /** Run a bot's orientation meeting instead of the dashboard AI. */
@@ -312,6 +315,7 @@ export function AssistantOrb({
   const speech = useRef({ gen: -1, queue: [] as Promise<() => Promise<void>>[], running: false, finished: false });
   /** The request in flight, cancelled when the user interrupts. */
   const abort = useRef<AbortController | null>(null);
+  const orientationOfferPending = useRef(false);
 
   useEffect(() => { turnsRef.current = turns; }, [turns]);
   useEffect(() => { pendingRef.current = pending; }, [pending]);
@@ -1098,6 +1102,27 @@ export function AssistantOrb({
   const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
     if (!clean) return;
+    if (orientationOfferPending.current && orientationOffer) {
+      const wantsOrientation = /^(?:(?:yes|yeah|sure|okay|ok)[, ]+)?(?:let'?s (?:do|start)|start) (?:the )?orientation[.! ]*$|^(yes|yeah|sure|okay|ok)[.! ]*$/i.test(clean);
+      const later = /^(?:skip(?: it)?(?: for now)?|not now|no thanks|maybe later|later)[.! ]*$/i.test(clean);
+      orientationOfferPending.current = false;
+      if (wantsOrientation) {
+        generation.current += 1;
+        stopVoices();
+        addTurn({ role: "you", text: clean });
+        router.push(orientationOffer.href);
+        return;
+      }
+      if (later) {
+        generation.current += 1;
+        stopVoices();
+        addTurn({ role: "you", text: clean });
+        const reply = "Of course. We can do it later. Your orientation is still waiting on the dashboard whenever you’re ready.";
+        addTurn({ role: "ai", text: reply });
+        void speak(reply);
+        return;
+      }
+    }
     if (pendingRef.current) {
       const strict = pendingRef.current.destructive;
       if (NO.test(clean)) return cancelTask();
@@ -1133,7 +1158,7 @@ export function AssistantOrb({
     }
     addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined, note: note || undefined });
     void call({ messages: historyOf(turnsRef.current) });
-  }, [call, cancelTask, confirmTask, speak, stopVoices]);
+  }, [call, cancelTask, confirmTask, orientationOffer, router, speak, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
   // The AI operating the dashboard.
@@ -1245,7 +1270,10 @@ export function AssistantOrb({
     const update = stage ? "" : tellNews();
     const text = stage ? (again ? pick(BACK) : orientationGreeting(firstName, stage))
       : update ? `${again ? "" : `Hey ${firstName || "there"}. `}${update}`
-      : again ? pick(BACK) : greeting(firstName);
+      : again ? pick(BACK) : orientationOffer
+        ? `${greeting(firstName)} ${orientationOffer.botName} is ready to learn how your business works. Would you like to start a short orientation now? You can say “skip for now” and do it later.`
+        : greeting(firstName);
+    orientationOfferPending.current = Boolean(!again && !stage && orientationOffer);
     addTurn({ role: "ai", text });
     speak(text);
     if (stage) return;

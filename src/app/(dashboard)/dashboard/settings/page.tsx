@@ -48,9 +48,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   const [dropEmbed, dropEligible] = await Promise.all([
     getEmbedForWorkspace(workspaceId).catch(() => null),
-    session ? assistantModeFor({ ...session, role: "Owner" }).then(Boolean) : Promise.resolve(false),
+    session ? assistantModeFor({ ...session, email: session.actingAsWorkspace ? "" : session.email, role: "Owner" }).then(Boolean) : Promise.resolve(false),
   ]);
-  const isAdmin = Boolean(session && isVoxAdmin(session.email));
+  const isAdmin = Boolean(session && isVoxAdmin(session.email) && !session.actingAsWorkspace);
   const [chosenName, currentName] = await Promise.all([
     getChosenAssistantName(workspaceId),
     getAssistantName(workspaceId, isAdmin ? "admin" : "client"),

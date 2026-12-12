@@ -22,5 +22,5 @@ export async function acceptInvitation(token: string, formData: FormData) {
   await setSessionCookie(await signSession({
     userId: user.id, workspaceId: user.workspaceId, email: user.email, name: user.name,
   }));
-  redirect("/dashboard");
+  redirect("/dashboard?welcome=1");
 }

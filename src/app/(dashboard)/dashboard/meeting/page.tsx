@@ -35,7 +35,7 @@ export default async function MeetingPage() {
     getAnalytics(session.workspaceId),
     getBookkeepingSummary(session.workspaceId).catch(() => undefined),
     getWorkspaceName(session.workspaceId),
-    getAssistantName(session.workspaceId, isVoxAdmin(session.email) ? "admin" : "client"),
+    getAssistantName(session.workspaceId, isVoxAdmin(session.email) && !session.actingAsWorkspace ? "admin" : "client"),
   ]);
   const { kpis } = analytics;
   const money = (cents: number) => (books ? formatMinorMoney(cents, books.currency) : "");

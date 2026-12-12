@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, SkipForward } from "lucide-react";
 import { AssistantOrb } from "@/components/dashboard/assistant-orb";
 import type { Orientation } from "@/lib/assistant/orientation";
 
@@ -33,6 +33,11 @@ export function OrientationStageView({
             ? "You can run it again any time the business changes. New answers replace the old notes."
             : `Before ${botName} talks to customers, it would like a short meeting with you: what ${business} does, where you want to take it, and how you want customers looked after. Just talk. It saves everything as you go, and you can pause at any time.`}
         </p>
+        {status !== "done" && (
+          <button type="button" onClick={() => router.push("/dashboard")} className="mb-4 inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs text-muted-foreground transition hover:bg-black/5 hover:text-ink">
+            <SkipForward className="size-3.5" />Skip for now
+          </button>
+        )}
         <AssistantOrb
           mode="client"
           firstName={firstName}

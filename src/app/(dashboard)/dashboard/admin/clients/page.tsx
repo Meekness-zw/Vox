@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { isVoxAdmin } from "@/lib/admin";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { listAdminClients } from "@/lib/repository";
+import { startClientSupportSession } from "./support-actions";
 
 export const dynamic = "force-dynamic";
 const variant = { active: "success", free: "muted", past_due: "danger", cancelled: "warning" } as const;
@@ -43,7 +44,13 @@ export default async function AdminClientsPage() {
               <label className="relative"><CalendarClock className="absolute left-2 top-2.5 size-3.5 text-muted-foreground" /><input type="date" name="dueAt" defaultValue={client.subscriptionDueAt?.slice(0,10)} className="h-9 w-full rounded-md border bg-background pl-7 pr-2 text-xs" /></label>
               <Button size="sm" variant="secondary">Save details</Button>
             </form>
-            <div className="flex justify-end"><Link href={`/dashboard/admin/clients/${client.workspaceId}/new-bot?email=${encodeURIComponent(client.ownerEmail)}`}><Button size="sm"><Plus className="size-4" />Enter company info & build bot</Button></Link></div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <form action={startClientSupportSession}>
+                <input type="hidden" name="workspaceId" value={client.workspaceId} />
+                <Button size="sm" variant="outline">Open client dashboard</Button>
+              </form>
+              <Link href={`/dashboard/admin/clients/${client.workspaceId}/new-bot?email=${encodeURIComponent(client.ownerEmail)}`}><Button size="sm"><Plus className="size-4" />Enter company info & build bot</Button></Link>
+            </div>
           </div>
         </div>
       </div>)}

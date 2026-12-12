@@ -1,5 +1,6 @@
 export const SESSION_COOKIE = "vox_session";
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
+export const ADMIN_SUPPORT_MAX_AGE = 60 * 60 * 2; // 2 hours
 
 export type SessionPayload = {
   userId: string;
@@ -7,6 +8,9 @@ export type SessionPayload = {
   email: string;
   name: string;
   role?: string;
+  /** Present only on a signed, short-lived administrator support session. */
+  actingAsWorkspace?: boolean;
+  originalWorkspaceId?: string;
   exp: number;
 };
 
@@ -67,11 +71,12 @@ function signaturesMatch(expected: string, provided: string) {
 
 /** Create a signed, tamper-evident session token (stateless). */
 export async function signSession(
-  payload: Omit<SessionPayload, "exp">
+  payload: Omit<SessionPayload, "exp">,
+  maxAge = SESSION_MAX_AGE,
 ): Promise<string> {
   const full: SessionPayload = {
     ...payload,
-    exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
+    exp: Math.floor(Date.now() / 1000) + maxAge,
   };
   const body = b64url(new TextEncoder().encode(JSON.stringify(full)));
   const sig = await hmac(body);
