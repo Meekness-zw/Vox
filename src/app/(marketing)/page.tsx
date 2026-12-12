@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { SITE_DESCRIPTION, SITE_URL } from "@/lib/site";
 import {
   Phone,
   MessageSquare,
@@ -110,10 +112,50 @@ const steps = [
   },
 ];
 
+export const metadata: Metadata = {
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
+};
+
+// Structured data so Google understands who Auvryx is and what it sells.
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: "Auvryx",
+      url: SITE_URL,
+      logo: `${SITE_URL}/icon.png`,
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      name: "Auvryx",
+      url: SITE_URL,
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "Auvryx",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      url: SITE_URL,
+      description: SITE_DESCRIPTION,
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      offers: [
+        { "@type": "Offer", name: "Starter", price: "99", priceCurrency: "USD" },
+        { "@type": "Offer", name: "Growth", price: "439", priceCurrency: "USD" },
+        { "@type": "Offer", name: "Pro", price: "799", priceCurrency: "USD" },
+      ],
+    },
+  ],
+};
 
 export default function LandingPage() {
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       {/* Hero: a cobalt card with a cut top-right corner and the VR portrait
           set into its right side. */}
       <section className="mx-auto max-w-[120rem] px-3 pt-3 sm:px-4 lg:pt-0">

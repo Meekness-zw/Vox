@@ -11,6 +11,8 @@ import { getWorkspaceName, listAgents } from "@/lib/repository";
 import { getOrientation } from "@/lib/assistant/orientation";
 import { endClientSupportSession } from "./dashboard/admin/clients/support-actions";
 
+export const metadata = { robots: { index: false, follow: false } };
+
 export default async function DashboardLayout({
   children,
 }: {

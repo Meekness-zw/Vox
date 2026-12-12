@@ -4,6 +4,8 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Pricing",
+  alternates: { canonical: "/pricing" },
+  openGraph: { title: "Auvryx pricing", url: "/pricing" },
   description:
     "Starter $99: an AI that answers your calls, chat and SMS. Growth $439, Pro $799 and custom Enterprise add the Business AI for bookkeeping, invoices, marketing and more.",
 };

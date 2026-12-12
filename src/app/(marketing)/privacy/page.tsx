@@ -3,6 +3,7 @@ import { ContactLink, LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
+  alternates: { canonical: "/privacy" },
   description: "How Auvryx collects, uses and protects information for businesses and their customers.",
 };
 

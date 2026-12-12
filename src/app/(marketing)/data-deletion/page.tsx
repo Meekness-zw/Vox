@@ -4,6 +4,7 @@ import { getMetaDataDeletion } from "@/lib/meta-data-deletion";
 
 export const metadata: Metadata = {
   title: "Data deletion",
+  alternates: { canonical: "/data-deletion" },
   description: "Check the status of a data deletion request, or ask for your data to be deleted.",
 };
 export const dynamic = "force-dynamic";

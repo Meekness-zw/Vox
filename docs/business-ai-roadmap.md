@@ -67,6 +67,8 @@ tested before the next one starts.
 - [x] The admin AI takes a bot all the way live: launch checklist, test the bot as a customer, edit it, connect a phone number (or buy one), WhatsApp and the website, email the client for what is missing, go live, and email the owner their invitation
 - [x] The drop on a client's own website sees the page it sits on (address, title, visible text) and can open other pages of their site; the conversation carries over
 - [x] Connected systems: a business connects its other software's API in Settings; the AI looks things up there, and changes things only if allowed and confirmed
+- [x] Google sign-in creates an account from either page, joins an invited business, and returns to where sign-in started (needs GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in Vercel)
+- [x] SEO for Google Search Console: sitemap.xml, robots.txt, canonical links, keywords, Open Graph/Twitter share image, JSON-LD (organization + plans), web manifest; dashboard, invites and embeds kept out of search
 - [x] Two speeds: quick answers straight away, real thinking ("let me think that through") only when it's needed
 - [x] Talks about anything: searches the web live for news, markets and what's happening in an industry
 - [x] Careful with anything permanent: checks it's the exact right item, and deletes need a clear "confirm"

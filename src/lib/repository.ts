@@ -1285,6 +1285,31 @@ export async function createWorkspaceWithOwner(opts: {
   };
 }
 
+/**
+ * Someone signing in with Google who was invited: they join the business that
+ * invited them (newest invitation still waiting), instead of a new one.
+ */
+export async function acceptInvitationByEmail(opts: { email: string; name: string; passwordHash: string }): Promise<DbUser | null> {
+  if (!sql) return null;
+  const email = opts.email.toLowerCase();
+  const [invite] = await sql`
+    select * from team_invitations
+    where email = ${email} and accepted_at is null and revoked_at is null and expires_at > now()
+    order by created_at desc limit 1`;
+  if (!invite) return null;
+  const id = "u_" + crypto.randomUUID();
+  await sql.begin(async (tx) => {
+    await tx`
+      insert into users (id, workspace_id, email, password_hash, name, role)
+      values (${id}, ${invite.workspace_id}, ${email}, ${opts.passwordHash}, ${opts.name}, ${invite.role})`;
+    await tx`update team_invitations set accepted_at = now() where id = ${invite.id}`;
+  });
+  return {
+    id, workspaceId: String(invite.workspace_id), email, passwordHash: opts.passwordHash,
+    name: opts.name, role: String(invite.role), status: "active",
+  };
+}
+
 export async function updateWorkspaceUser(opts: {
   workspaceId: string; userId: string; role?: string; status?: string;
 }) {

@@ -15,6 +15,8 @@ import { PageHero } from "@/components/marketing/page-hero";
 
 export const metadata: Metadata = {
   title: "Features",
+  alternates: { canonical: "/features" },
+  openGraph: { title: "Everything Auvryx does", url: "/features" },
   description:
     "Everything in Auvryx: an AI that answers your calls, chat, WhatsApp and SMS and books appointments, plus a Business AI for bookkeeping, invoices, marketing and meetings with your AI.",
 };

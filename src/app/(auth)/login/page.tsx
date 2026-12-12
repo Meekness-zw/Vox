@@ -3,7 +3,11 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { GoogleAuthNotice } from "@/components/auth/google-auth-notice";
 import { isDbEnabled } from "@/lib/db";
 
-export const metadata: Metadata = { title: "Sign in" };
+export const metadata: Metadata = {
+  title: "Sign in",
+  description: "Sign in to your Auvryx workspace.",
+  alternates: { canonical: "/login" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage({

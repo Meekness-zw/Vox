@@ -38,6 +38,17 @@ export async function GET(request: Request) {
   googleUrl.searchParams.set("prompt", "select_account");
 
   const response = NextResponse.redirect(googleUrl);
+  // Where to land afterwards (e.g. the AI drop's sign-in pop-up): a path on this site only.
+  const from = url.searchParams.get("from") ?? "";
+  if (/^\/(?!\/)[^\s\\]*$/.test(from)) {
+    response.cookies.set("google_oauth_from", from.slice(0, 500), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/auth/google",
+      maxAge: 600,
+    });
+  }
   response.cookies.set("google_oauth_state", state, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

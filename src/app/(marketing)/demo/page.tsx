@@ -4,6 +4,8 @@ import { DemoExperience } from "@/components/chat/demo-experience";
 
 export const metadata: Metadata = {
   title: "Live demo",
+  alternates: { canonical: "/demo" },
+  openGraph: { title: "Talk to an Auvryx AI agent", url: "/demo" },
   description:
     "Talk to a live Auvryx AI voice agent in your browser, or chat with it. It is trained on a sample dental practice knowledge base.",
 };

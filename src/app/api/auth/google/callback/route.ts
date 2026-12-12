@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { google } from "googleapis";
 import { NextResponse } from "next/server";
-import { createWorkspaceWithOwner, findUserByEmail, isDbEnabled } from "@/lib/repository";
+import { acceptInvitationByEmail, createWorkspaceWithOwner, findUserByEmail, isDbEnabled } from "@/lib/repository";
 import { hashPassword } from "@/lib/auth/password";
 import { SESSION_COOKIE, SESSION_MAX_AGE, signSession } from "@/lib/auth/session";
 
@@ -43,8 +43,12 @@ export async function GET(request: Request) {
   const state = url.searchParams.get("state") ?? "";
   const intent = verifyState(state, stateCookie);
   const requestedPage = intent === "signup" ? "/signup" : "/login";
+  const rawFrom = request.headers.get("cookie")?.match(/(?:^|;\s*)google_oauth_from=([^;]+)/)?.[1];
+  const from = rawFrom ? decodeURIComponent(rawFrom) : "";
+  const landing = /^\/(?!\/)[^\s\\]*$/.test(from) ? from : "";
   const clearState = (response: NextResponse) => {
     response.cookies.set("google_oauth_state", "", { path: "/api/auth/google", maxAge: 0 });
+    response.cookies.set("google_oauth_from", "", { path: "/api/auth/google", maxAge: 0 });
     return response;
   };
 
@@ -71,14 +75,16 @@ export async function GET(request: Request) {
       return clearState(NextResponse.redirect(errorRedirect(url.origin, requestedPage, "unverified")));
     }
 
+    // Signing in and signing up are the same with Google: no account yet means
+    // one is made. Someone who was invited joins the business that invited them.
     let user = await findUserByEmail(email);
-    if (!user && intent === "login") {
-      return clearState(NextResponse.redirect(errorRedirect(url.origin, "/login", "not-found")));
-    }
+    let isNew = false;
     if (!user) {
       const name = (data.name?.trim() || email.split("@")[0]).slice(0, 120);
+      isNew = true;
       try {
-        user = await createWorkspaceWithOwner({
+        user = await acceptInvitationByEmail({ email, name, passwordHash: hashPassword(randomBytes(48).toString("base64url")) })
+          ?? await createWorkspaceWithOwner({
           workspaceName: `${name}'s workspace`.slice(0, 160),
           email,
           name,
@@ -101,7 +107,7 @@ export async function GET(request: Request) {
       email: user.email,
       name: user.name,
     });
-    const response = NextResponse.redirect(new URL("/dashboard", url.origin));
+    const response = NextResponse.redirect(new URL(landing || (isNew ? "/dashboard?welcome=1" : "/dashboard"), url.origin));
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",

@@ -3,6 +3,7 @@ import { ContactLink, LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
+  alternates: { canonical: "/terms" },
   description: "The terms for using Auvryx.",
 };
 

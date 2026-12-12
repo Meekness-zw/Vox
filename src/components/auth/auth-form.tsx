@@ -62,7 +62,7 @@ export function AuthForm({ mode, from }: { mode: "login" | "signup"; from?: stri
       </div>
 
       <Link
-        href={`/api/auth/google?intent=${mode}`}
+        href={`/api/auth/google?intent=${mode}${from ? `&from=${encodeURIComponent(from)}` : ""}`}
         className="flex h-12 w-full items-center justify-center gap-3 rounded-full border border-ink/15 bg-white/55 text-sm font-medium text-ink transition hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
       >
         <GoogleMark />
