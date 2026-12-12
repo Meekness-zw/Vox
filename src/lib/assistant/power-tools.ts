@@ -90,6 +90,8 @@ const onboardClient: AssistantTool = {
       tone: { type: "string", description: "How the bot should sound" },
       escalation: { type: "string", description: "When the bot should hand over to a person" },
       channels: { type: "array", items: { type: "string", enum: [...CHANNELS] } },
+      whatsappNumber: { type: "string", description: "The number their customers WhatsApp, with country code" },
+      inviteNow: { type: "boolean", description: "Email the owner their invitation now. Default false: they're invited when the bot goes live." },
     },
     required: ["businessName", "ownerName", "ownerEmail", "plan", "paid", "services"],
   },
@@ -101,7 +103,8 @@ const onboardClient: AssistantTool = {
     const plan = oneOf(args, "plan", PAID_PLANS, true)!;
     websiteUrl(args);
     const paid = args.paid === true;
-    return `Set up ${business} on the ${plan} plan${paid ? " as paid" : " (awaiting payment)"}, invite ${text(args, "ownerName", { required: true, max: 120 })} at ${email} as the owner, ` +
+    const invite = args.inviteNow === true ? `invite ${text(args, "ownerName", { required: true, max: 120 })} at ${email} as the owner now` : `record ${email} as the owner (invited when the bot goes live)`;
+    return `Set up ${business} on the ${plan} plan${paid ? " as paid" : " (awaiting payment)"}, ${invite}, ` +
       `and ${paid ? "start building their first bot in the background" : "hold the bot build until they pay"}.`;
   },
   async run(ctx, args) {
@@ -116,6 +119,9 @@ const onboardClient: AssistantTool = {
     const now = new Date().toISOString();
     const field = (key: string, fallback: string, max = 4000) => text(args, key, { max }) || fallback;
 
+    const whatsappRaw = text(args, "whatsappNumber", { max: 30 })?.replace(/[^\d+]/g, "");
+    if (whatsappRaw && !/^\+\d{8,15}$/.test(whatsappRaw)) throw new Error("Give the WhatsApp number with its country code, like +263771234567.");
+    const whatsapp = whatsappRaw || undefined;
     const assistantName = cleanAssistantName(text(args, "assistantName", { max: 40 }));
     const workspaceId = await createClientWorkspace(businessName);
     if (assistantName) await setAssistantName(workspaceId, assistantName);
@@ -128,10 +134,11 @@ const onboardClient: AssistantTool = {
       services: field("services", ""),
       businessHours: field("businessHours", "Mon–Fri 8am–5pm"),
       languages: field("languages", "English"),
-      tone: field("tone", "Friendly, professional, and concise"),
+      tone: field("tone", "Warm, personable, professional, and naturally expressive"),
       escalation: field("escalation", "Collect contact details for a human follow-up."),
       timezone: "Africa/Harare",
       businessSchedule: defaultSchedule(),
+      whatsappPhone: whatsapp,
       updatedAt: now,
     };
     await upsertCompanyProfile(profile);
@@ -149,6 +156,7 @@ const onboardClient: AssistantTool = {
       timezone: profile.timezone,
       businessSchedule: profile.businessSchedule,
       channels: channelsOf(args),
+      whatsappPhone: profile.whatsappPhone,
       contactName: ownerName,
       contactEmail: ownerEmail,
       status: paid ? "submitted" : "payment_required",
@@ -157,7 +165,9 @@ const onboardClient: AssistantTool = {
       updatedAt: now,
     };
     await createBotRequest(request);
-    const invite = await inviteOwner({ workspaceId, email: ownerEmail, name: ownerName, businessName, invitedBy: ctx.userId });
+    const invite = args.inviteNow === true
+      ? await inviteOwner({ workspaceId, email: ownerEmail, name: ownerName, businessName, invitedBy: ctx.userId })
+      : null;
     await addAuditEvent(workspaceId, ctx.email, "client.onboarded_by_assistant", { plan, paid, ownerEmail });
 
     let jobId: string | undefined;
@@ -166,7 +176,7 @@ const onboardClient: AssistantTool = {
         const built = await buildBotForRequest(request.id);
         const site = await learnWebsite(workspaceId, businessName, website);
         return {
-          result: `${businessName}'s bot, ${built.agent.name}, is built and in testing.${site}`,
+          result: `${businessName}'s bot, ${built.agent.name}, is built and in testing.${site} Next: test it, connect its channels, then go live (launch_checklist has the steps; requestId ${request.id}).`,
           href: `/dashboard/admin/requests/${request.id}`,
         };
       });
@@ -180,13 +190,12 @@ const onboardClient: AssistantTool = {
       data: {
         workspaceId,
         requestId: request.id,
-        ownerInviteLink: invite.link,
-        inviteEmailed: invite.emailed,
+        ownerInvite: invite ? { link: invite.link, emailed: invite.emailed } : "not sent yet: it goes out with go_live",
         botBuild: paid ? "started in the background; you'll be told when it's done" : "waiting for payment",
         jobId,
       },
       cards: [
-        { title: businessName, subtitle: `${plan} · ${paid ? "paid" : "awaiting payment"} · owner invited`, href: `/dashboard/admin/requests/${request.id}` },
+        { title: businessName, subtitle: `${plan} · ${paid ? "paid" : "awaiting payment"}${invite ? " · owner invited" : ""}`, href: `/dashboard/admin/requests/${request.id}` },
       ],
     };
   },
@@ -209,7 +218,7 @@ const buildBot: AssistantTool = {
     if (!request) throw new Error("Bot request not found.");
     const jobId = await startJob(ctx, "build_bot", `Build ${request.businessName}'s bot`, async () => {
       const built = await buildBotForRequest(request.id);
-      return { result: `${request.businessName}'s bot, ${built.agent.name}, is built and in testing.`, href: `/dashboard/admin/requests/${request.id}` };
+      return { result: `${request.businessName}'s bot, ${built.agent.name}, is built and in testing. Next: test it, connect its channels, then go live (launch_checklist has the steps; requestId ${request.id}).`, href: `/dashboard/admin/requests/${request.id}` };
     });
     return { data: { started: true, jobId, note: "Running in the background." }, cards: [{ title: request.businessName, subtitle: "Bot build started", href: `/dashboard/admin/requests/${request.id}` }] };
   },

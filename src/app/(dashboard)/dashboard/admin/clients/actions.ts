@@ -101,7 +101,7 @@ export async function createManagedBotRequest(formData: FormData) {
     services: value("services"),
     businessHours: value("businessHours"),
     languages: value("languages") || "English",
-    tone: value("tone") || "Friendly, professional, and concise",
+    tone: value("tone") || "Warm, personable, professional, and naturally expressive",
     escalation: value("escalation") || "Collect contact details for a human follow-up.",
     timezone,
     businessSchedule,

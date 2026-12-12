@@ -95,7 +95,7 @@ export async function submitBotRequest(
     services,
     businessHours: value("businessHours"),
     languages: value("languages") || "English",
-    tone: value("tone") || "Friendly, professional, and concise",
+    tone: value("tone") || "Warm, personable, professional, and naturally expressive",
     escalation: value("escalation") || "Take contact details and notify a human team member.",
     companyPhone: phone("companyPhone"),
     transferPhone: phone("transferPhone"),

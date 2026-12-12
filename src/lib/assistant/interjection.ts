@@ -59,7 +59,7 @@ const ADDRESSED = [
   "Reply with exactly one word.",
   "yes: it was meant for the assistant. They use its name, follow up on the conversation they were having with it, answer its question, or ask it for something it could do (\"what's on today\", \"send that invoice\", \"what do you think\").",
   "no: it sounds like talking to someone else (\"John, can you grab the files\", \"hello? yes, I'm in the office\", \"come in\"), small talk or a side conversation, reading something aloud, thinking aloud, or it doesn't connect to the conversation with the assistant.",
-  "If it's genuinely unclear, reply no.",
+  "A question or instruction the assistant could act on (about the business, clients, bots, tasks, or something it was just discussing) is for the assistant: yes. Reply no only when it sounds meant for someone else, or has nothing to do with the assistant.",
 ].join("\n");
 
 /** The AI was quiet and someone spoke: were they talking to it? */

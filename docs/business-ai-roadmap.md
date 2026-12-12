@@ -63,6 +63,8 @@ tested before the next one starts.
 - [x] The assistant has a name and answers to it: Charlie on the admin; clients name theirs in the bot request form, in Settings, or when the admin onboards them, and the bot takes the same name
 - [x] One voice for the AI everywhere: the voice picked in the drop is saved for the whole business and used by the drop, the meeting room and the drop on their own site, on every device
 - [x] Stays quiet unless spoken to: after a pause it checks whether they were talking to it (not to someone else) before answering; "end the chat" closes the drop until it is tapped again
+- [x] Keeps listening when the chat screen is closed; shows a hint when it decides something was not meant for it
+- [x] The admin AI takes a bot all the way live: launch checklist, test the bot as a customer, edit it, connect a phone number (or buy one), WhatsApp and the website, email the client for what is missing, go live, and email the owner their invitation
 - [x] Two speeds: quick answers straight away, real thinking ("let me think that through") only when it's needed
 - [x] Talks about anything: searches the web live for news, markets and what's happening in an industry
 - [x] Careful with anything permanent: checks it's the exact right item, and deletes need a clear "confirm"

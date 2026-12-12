@@ -5,10 +5,10 @@ import { redirect } from "next/navigation";
 import { isVoxAdmin } from "@/lib/admin";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { isDbEnabled } from "@/lib/db";
-import { addAuditEvent, getAdminBotRequest, getAgentById, getCompanyProfile, updateBotRequest, updateBotRequestNumber, updateManagedBusinessSchedule, updateWhatsAppOnboarding, upsertAgent, upsertCompanyProfile, upsertPhoneNumber } from "@/lib/repository";
+import { addAuditEvent, getAdminBotRequest, getAgentById, updateBotRequest, updateManagedBusinessSchedule, upsertAgent } from "@/lib/repository";
+import { buyVoiceNumber, connectVoiceNumber, refreshWhatsApp, startWhatsApp, verifyWhatsApp } from "@/lib/client-channels";
 import { buildBotForRequest } from "@/lib/client-onboarding";
 import type { BotRequestStatus } from "@/lib/types";
-import { configureOwnedVoiceNumber, configureWhatsAppWebhook, getWhatsAppSender, purchaseVoiceNumber, releaseVoiceNumber, startWhatsAppSender, verifyWhatsAppSender } from "@/lib/twilio-admin";
 import { isValidBusinessSchedule, isValidTimezone } from "@/lib/business-schedule";
 
 async function adminSession() {
@@ -49,120 +49,36 @@ export async function updateRequestWorkflow(formData: FormData) {
 export async function provisionClientNumbers(formData: FormData) {
   const session = await adminSession();
   const id = String(formData.get("id") ?? "");
-  const routingPhone = String(formData.get("routingPhone") ?? "").replace(/[^\d+]/g, "");
-  const request = await getAdminBotRequest(id);
-  if (!request?.agentId) throw new Error("Build the bot before assigning numbers.");
-  if (!/^\+\d{8,15}$/.test(routingPhone)) throw new Error("Enter a valid Twilio routing number.");
-  const owned = await configureOwnedVoiceNumber(
-    routingPhone,
-    `Vox · ${request.businessName}`,
-    request.channels.includes("SMS")
-  );
-  if (request.channels.includes("SMS") && owned.capabilities?.sms === false) {
-    throw new Error("This Twilio number cannot send SMS. Choose an SMS-capable number for this bot.");
-  }
-  await upsertPhoneNumber({ id: `pn_${crypto.randomUUID()}`, number: routingPhone, channel: "voice", agentId: request.agentId }, request.workspaceId);
-  await updateBotRequestNumber({ id, channel: "voice", number: routingPhone });
-  const profile = await getCompanyProfile(request.workspaceId);
-  if (profile) await upsertCompanyProfile({ ...profile, routingPhone, updatedAt: new Date().toISOString() });
-  await addAuditEvent(request.workspaceId, session.email, "twilio.voice_number_connected", { routingPhone });
+  await connectVoiceNumber(id, String(formData.get("routingPhone") ?? ""), session.email);
   revalidatePath(`/dashboard/admin/requests/${id}`);
 }
 
 export async function purchaseClientVoiceNumber(formData: FormData) {
   const session = await adminSession();
   const id = String(formData.get("id") ?? "");
-  const country = String(formData.get("country") ?? "US");
-  const areaCode = String(formData.get("areaCode") ?? "");
-  const request = await getAdminBotRequest(id);
-  if (!request?.agentId) throw new Error("Build the bot before purchasing a number.");
-  if (request.routingPhone) throw new Error("This bot already has a voice number assigned.");
-  const purchased = await purchaseVoiceNumber({
-    country,
-    areaCode,
-    friendlyName: `Vox · ${request.businessName}`,
-    smsEnabled: request.channels.includes("SMS"),
-  });
-  const routingPhone = purchased.phone_number;
-  try {
-    await upsertPhoneNumber({ id: `pn_${crypto.randomUUID()}`, number: routingPhone, channel: "voice", agentId: request.agentId }, request.workspaceId);
-    await updateBotRequestNumber({ id, channel: "voice", number: routingPhone });
-    const profile = await getCompanyProfile(request.workspaceId);
-    if (profile) await upsertCompanyProfile({ ...profile, routingPhone, updatedAt: new Date().toISOString() });
-    await addAuditEvent(request.workspaceId, session.email, "twilio.voice_number_purchased", { routingPhone, country });
-  } catch (error) {
-    await releaseVoiceNumber(purchased.sid).catch(() => undefined);
-    throw new Error("The number was purchased but could not be assigned, so Vox released it. Please try again.", { cause: error });
-  }
+  await buyVoiceNumber(id, String(formData.get("country") ?? "US"), String(formData.get("areaCode") ?? ""), session.email);
   revalidatePath(`/dashboard/admin/requests/${id}`);
-}
-
-async function activateWhatsAppRoute(id: string, senderSid: string, actorEmail: string) {
-  const request = await getAdminBotRequest(id);
-  if (!request?.agentId || !request.whatsappPhone) throw new Error("Build the bot and add its WhatsApp number first.");
-  const sender = await configureWhatsAppWebhook(senderSid);
-  const senderPhone = sender.sender_id.replace(/^whatsapp:/, "");
-  if (senderPhone !== request.whatsappPhone) {
-    throw new Error("That Twilio WhatsApp sender belongs to a different phone number.");
-  }
-  if (sender.status.toUpperCase() !== "ONLINE") {
-    await updateWhatsAppOnboarding({ id, senderSid, senderStatus: sender.status });
-    throw new Error(`WhatsApp sender is ${sender.status}. Wait for Meta/Twilio approval, then refresh its status.`);
-  }
-  await upsertPhoneNumber({ id: `pn_${crypto.randomUUID()}`, number: request.whatsappPhone, channel: "whatsapp", agentId: request.agentId }, request.workspaceId);
-  await updateBotRequestNumber({ id, channel: "whatsapp", number: request.whatsappPhone });
-  await updateWhatsAppOnboarding({ id, senderSid, senderStatus: sender.status });
-  const profile = await getCompanyProfile(request.workspaceId);
-  if (profile) await upsertCompanyProfile({ ...profile, whatsappPhone: request.whatsappPhone, updatedAt: new Date().toISOString() });
-  await addAuditEvent(request.workspaceId, actorEmail, "twilio.whatsapp_sender_connected", { senderSid, whatsappPhone: request.whatsappPhone });
 }
 
 export async function startClientWhatsAppOnboarding(formData: FormData) {
   const session = await adminSession();
   const id = String(formData.get("id") ?? "");
-  const wabaId = String(formData.get("wabaId") ?? "").trim();
-  const verificationMethod = String(formData.get("verificationMethod") ?? "sms") as "sms" | "voice";
-  const request = await getAdminBotRequest(id);
-  if (!request?.agentId || !request.whatsappPhone) throw new Error("Build the bot and provide the client's WhatsApp number first.");
-  if (!/^\d{5,30}$/.test(wabaId)) throw new Error("Enter the Meta WhatsApp Business Account ID.");
-  if (!(["sms", "voice"] as const).includes(verificationMethod)) throw new Error("Select SMS or voice verification.");
-  const sender = await startWhatsAppSender({
-    phoneNumber: request.whatsappPhone,
-    wabaId,
-    displayName: request.businessName,
-    verificationMethod,
-  });
-  await updateWhatsAppOnboarding({ id, senderSid: sender.sid, senderStatus: sender.status });
-  await addAuditEvent(request.workspaceId, session.email, "twilio.whatsapp_registration_started", { senderSid: sender.sid, status: sender.status });
+  const method = String(formData.get("verificationMethod") ?? "sms") as "sms" | "voice";
+  await startWhatsApp(id, String(formData.get("wabaId") ?? "").trim(), method, session.email);
   revalidatePath(`/dashboard/admin/requests/${id}`);
 }
 
 export async function verifyClientWhatsAppSender(formData: FormData) {
   const session = await adminSession();
   const id = String(formData.get("id") ?? "");
-  const verificationCode = String(formData.get("verificationCode") ?? "").trim();
-  const request = await getAdminBotRequest(id);
-  if (!request?.whatsappSenderSid) throw new Error("Start WhatsApp registration first.");
-  const sender = await verifyWhatsAppSender(request.whatsappSenderSid, verificationCode);
-  await updateWhatsAppOnboarding({ id, senderSid: sender.sid, senderStatus: sender.status });
-  if (sender.status.toUpperCase() === "ONLINE") {
-    await activateWhatsAppRoute(id, sender.sid, session.email);
-  }
+  await verifyWhatsApp(id, String(formData.get("verificationCode") ?? ""), session.email);
   revalidatePath(`/dashboard/admin/requests/${id}`);
 }
 
 export async function refreshClientWhatsAppSender(formData: FormData) {
   const session = await adminSession();
   const id = String(formData.get("id") ?? "");
-  const enteredSid = String(formData.get("senderSid") ?? "").trim();
-  const request = await getAdminBotRequest(id);
-  const senderSid = enteredSid || request?.whatsappSenderSid;
-  if (!request || !senderSid) throw new Error("Enter or register a WhatsApp sender SID first.");
-  const sender = await getWhatsAppSender(senderSid);
-  await updateWhatsAppOnboarding({ id, senderSid: sender.sid, senderStatus: sender.status });
-  if (sender.status.toUpperCase() === "ONLINE") {
-    await activateWhatsAppRoute(id, sender.sid, session.email);
-  }
+  await refreshWhatsApp(id, String(formData.get("senderSid") ?? ""), session.email);
   revalidatePath(`/dashboard/admin/requests/${id}`);
 }
 

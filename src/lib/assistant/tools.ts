@@ -36,6 +36,7 @@ import { formatMinorMoney } from "@/lib/currency";
 import type { Agent, BotBillingStatus, BotRequestStatus, BusinessDocumentType, SubscriptionStatus } from "@/lib/types";
 import type { AssistantContext, AssistantTool, ToolResult } from "./types";
 import { powerToolsFor } from "./power-tools";
+import { launchToolsFor } from "./launch-tools";
 
 /* ---- Argument helpers --------------------------------------------------- */
 
@@ -807,7 +808,7 @@ function forAdmin(tool: AssistantTool): AssistantTool {
 
 export function toolsFor(ctx: AssistantContext): AssistantTool[] {
   return ctx.mode === "admin"
-    ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx)]
+    ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx), ...launchToolsFor(ctx)]
     : [...businessTools, ...powerToolsFor(ctx)];
 }
 

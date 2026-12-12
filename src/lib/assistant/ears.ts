@@ -27,8 +27,8 @@ export type EarsEvents = {
 };
 
 const RATE = 16_000;
-/** How long a pause ends what they're saying. */
-const SILENCE_SECS = 0.7;
+/** Allow thinking pauses and stutters before committing a spoken turn. */
+const SILENCE_SECS = 1.25;
 /** Sound must last this long to count as someone talking, not a click or cough. */
 const VOICE_MS = 160;
 /** Words Scribe gave less confidence than this are flagged as unclear. */

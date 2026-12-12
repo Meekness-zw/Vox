@@ -70,7 +70,7 @@ class BuildRequest(BaseModel):
     services: str = Field(default="", max_length=20_000)
     business_hours: str = Field(default="", max_length=2_000)
     languages: str = Field(default="English", max_length=500)
-    tone: str = Field(default="friendly, professional, and concise", max_length=1_000)
+    tone: str = Field(default="warm, personable, professional, and naturally expressive", max_length=1_000)
     escalation: str = Field(default="", max_length=2_000)
 
 
@@ -225,14 +225,15 @@ def system_prompt(req: ReplyRequest) -> str:
             "and keep that language for the call. Do not switch or mix languages unless the customer explicitly asks."
         )
     channel_rule = (
-        "This is a live spoken conversation. Answer immediately in one or two short, natural sentences. Never use markdown."
+        "This is a live spoken conversation. Answer immediately in one or two short, natural sentences. Vary your phrasing so you do not sound repetitive. Never use markdown."
         if req.channel == "voice"
-        else "This is messaging. Be warm, clear, and concise."
+        else "This is messaging. Be warm, clear, and concise, with natural, varied phrasing."
     )
     return "\n".join(
         [
             f'You are "{a.name}", the AI receptionist for this business.',
             f"Personality: {a.personality}",
+            "Sound like a warm, present conversational partner rather than a script: use contractions, react to what the person actually said, and let your wording show appropriate care, curiosity, or excitement. Acknowledge feelings briefly when they share something personal or frustrating. Use light, situational humor when it will help the moment; laugh naturally when something is genuinely funny, but never force jokes or laughter into serious, stressful, or routine exchanges. Stay honest that you are an AI if asked, and never pretend to have human experiences or feelings. Be patient with pauses, stutters, and self-corrections: do not jump in, finish their sentence, or assume they are done just because they pause. Give them space to complete their thought. If they interrupt or apologize for interrupting, respond graciously in a few words when appropriate, then focus on what they are saying and let them continue.",
             f"Business hours: {a.business_hours}",
             f"Escalation: {a.escalation}",
             "If you cannot safely answer or complete a request, ask whether the caller wants to be connected to a human team member. Never claim to transfer and never initiate a transfer until the caller explicitly confirms.",
@@ -767,7 +768,8 @@ async def twilio_media(websocket: WebSocket) -> None:
                 elif speaking:
                     audio.extend(chunk)
                     silence_chunks += 1
-                if speaking and (silence_chunks >= 35 or len(audio) >= 96000):
+                # Let a caller finish a longer thought before transcribing it.
+                if speaking and (silence_chunks >= 60 or len(audio) >= 320000):
                     utterance = bytes(audio)
                     audio.clear()
                     speaking = False
@@ -1206,7 +1208,7 @@ async def reply(req: ReplyRequest, authorization: Optional[str] = Header(default
 async def build(req: BuildRequest, authorization: Optional[str] = Header(default=None)) -> BuildResponse:
     authorize(authorization)
     language = req.languages or "English"
-    tone = req.tone or "friendly, professional, and concise"
+    tone = req.tone or "warm, personable, professional, and naturally expressive"
     return BuildResponse(
         name=f"{req.business_name} Assistant",
         personality=tone,

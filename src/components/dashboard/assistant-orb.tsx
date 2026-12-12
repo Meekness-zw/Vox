@@ -127,8 +127,8 @@ function isUserSpeech(heard: string, aiSaying: string) {
   return (novel.length >= 2 && novel.length / said.length > 0.4) || (said.length === 1 && novel.length === 1 && novel[0].length >= 4);
 }
 
-/** How long a pause means they have finished talking. */
-const END_OF_TURN_MS = 800;
+/** Give people room to think, breathe, and work through a stutter. */
+const END_OF_TURN_MS = 1_600;
 
 function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
   player.src = url;
@@ -167,7 +167,7 @@ function signOff(name = "") {
   );
 }
 /** Right after the AI speaks, whatever they say is a reply to it; after that, check first. */
-const FOLLOW_UP_MS = 5_000;
+const FOLLOW_UP_MS = 10_000;
 /** How long a question from the AI stays open for an answer. */
 const QUESTION_OPEN_MS = 45_000;
 /** How long a pause waits for words before the AI carries on (a cough, a noise). */
@@ -237,6 +237,9 @@ export function AssistantOrb({
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
   const [activity, setActivity] = useState("");
+  /** Shown briefly when it heard something it decided wasn't for it. */
+  const [notForMe, setNotForMe] = useState(false);
+  const notForMeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** Background work that finished: told as soon as there's a natural moment. */
   const [news, setNews] = useState<{ id: string; text: string }[]>([]);
   const newsRef = useRef<{ id: string; text: string }[]>([]);
@@ -315,6 +318,8 @@ export function AssistantOrb({
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   useEffect(() => { voiceRef.current = voiceOn; }, [voiceOn]);
   useEffect(() => { statusRef.current = status; }, [status]);
+  // Opening or closing the chat is part of the conversation: what they say next is for the AI.
+  useEffect(() => { quiet.current = { ...quiet.current, since: Date.now() }; }, [transcript]);
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [turns, interim, pending]);
@@ -583,6 +588,7 @@ export function AssistantOrb({
    * check first and stay quiet unless it was meant for the AI.
    */
   const considerTurn = async (text: string, unclear: string[]) => {
+    setNotForMe(false);
     const since = Date.now() - quiet.current.since;
     if (
       namesMe(text) ||
@@ -618,7 +624,11 @@ export function AssistantOrb({
     // Closed, or something else started while deciding.
     if (gen !== generation.current || earMode.current !== "turn") return;
     setInterim("");
-    if (toMe) askRef.current(said.text, said.unclear);
+    if (toMe) { askRef.current(said.text, said.unclear); return; }
+    // Stay quiet, but show it heard, so they know how to get its attention.
+    setNotForMe(true);
+    clearTimeout(notForMeTimer.current);
+    notForMeTimer.current = setTimeout(() => setNotForMe(false), 6_000);
   };
 
   earsRef.current = {
@@ -1479,7 +1489,7 @@ export function AssistantOrb({
                   ? <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
                   : status === "speaking" ? "Speaking · just talk to cut in"
                   : status === "idle" && handsFree && muted ? "Muted"
-                  : LABEL[status]}
+                  : status === "listening" && notForMe ? `Not answering · say “${assistantName || "hey"}” if that was for me` : LABEL[status]}
             </p>
             {interim && <p className="mt-2 max-w-md text-sm text-ink/60">{interim}</p>}
             <div className="glass mt-4 flex items-center gap-0.5 rounded-full p-1 text-ink shadow-lg">
@@ -1601,7 +1611,7 @@ export function AssistantOrb({
                     ? <span className="inline-flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
                     : status === "speaking" ? "Speaking · just talk to cut in"
                     : status === "idle" && handsFree && muted ? "Muted"
-                    : LABEL[status]}
+                    : status === "listening" && notForMe ? `Not answering · say “${assistantName || "hey"}” if that was for me` : LABEL[status]}
               </p>
               <div className="glass flex items-center gap-0.5 rounded-full p-1 text-ink shadow-lg">
                 <button
@@ -1678,7 +1688,7 @@ export function AssistantOrb({
             <button type="button" onClick={() => setTranscript(false)} title="Just the drop" aria-label="Hide the chat" className={chatIcon}>
               <Minimize2 className="size-4" />
             </button>
-            <button type="button" onClick={closeOrb} title="End the chat" aria-label="End the chat" className={chatIcon}>
+            <button type="button" onClick={() => setTranscript(false)} title="Close the chat (still listening)" aria-label="Close the chat" className={chatIcon}>
               <X className="size-4" />
             </button>
           </header>
@@ -1711,7 +1721,7 @@ export function AssistantOrb({
                 ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
                 : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk"
                 : status === "speaking" ? "Speaking · just talk to cut in"
-                : LABEL[status]}
+                : status === "listening" && notForMe ? `Not answering · say “${assistantName || "hey"}” if that was for me` : LABEL[status]}
             </p>
           </div>
 

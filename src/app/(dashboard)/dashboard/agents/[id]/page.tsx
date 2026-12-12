@@ -16,7 +16,7 @@ function blankAgent(): Agent { return {
   status: "draft",
   language: "English (US)",
   voice: "Micheal — calm, professional",
-  personality: "Friendly, concise, helpful",
+  personality: "Warm, personable, helpful, and naturally expressive",
   greeting: "Hi! 👋 How can I help you today?",
   systemPrompt:
     "You are a helpful AI agent for a business. Answer questions using the knowledge base, capture leads, and help book appointments.",
