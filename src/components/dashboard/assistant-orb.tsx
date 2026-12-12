@@ -1248,7 +1248,8 @@ export function AssistantOrb({
   );
 
   // A bot's orientation has its own drop on the page: the corner one steps aside.
-  if (!stage && !embedded && pathname?.endsWith("/orientation")) return null;
+  // The meeting room has its own drop in the middle of the page too.
+  if (!stage && !embedded && (pathname?.endsWith("/orientation") || pathname === "/dashboard/meeting")) return null;
 
   if (stage) {
     const size = 168;

@@ -1,8 +1,9 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Loader2, Mic, MicOff, PhoneOff, Send, SkipForward, Video } from "lucide-react";
+import { Loader2, MessageSquareText, Mic, MicOff, Palette, Phone, PhoneOff, Send, SkipForward } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { DropCustomizer, dropGlow, dropVars, useDropStyle } from "./drop-style";
 
 export type MeetingReport = {
   businessName: string;
@@ -83,6 +84,15 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
   const [topic, setTopic] = useState<string | null>(null);
+  /** The same drop as everywhere else, in the look and voice they chose. */
+  const [dropStyle, setDropStyle] = useDropStyle();
+  const [customizing, setCustomizing] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const drop = useRef<HTMLSpanElement>(null);
+  const audioCtx = useRef<AudioContext | null>(null);
+  const analyser = useRef<AnalyserNode | null>(null);
+  const statusRef = useRef<Status>("idle");
+  useEffect(() => { statusRef.current = status; }, [status]);
 
   const live = status !== "idle" && status !== "ended";
   const generation = useRef(0); // bumps on end/interrupt so stale callbacks stop
@@ -164,7 +174,10 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
       const response = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: words.slice(0, 4000) }),
+        body: JSON.stringify({
+          text: words.slice(0, 4000),
+          voice: dropStyle.voiceId ? `elevenlabs:${dropStyle.voiceId}` : undefined,
+        }),
       });
       if (!response.ok) throw new Error("no neural voice");
       const url = URL.createObjectURL(await response.blob());
@@ -180,7 +193,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
       utterance.onerror = done;
       window.speechSynthesis.speak(utterance);
     }
-  }, [listen]);
+  }, [dropStyle.voiceId, listen]);
 
   const callStrategist = useCallback(async (payload: Record<string, unknown>) => {
     const gen = generation.current;
@@ -218,6 +231,21 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
     generation.current += 1;
     // Created inside the click so browsers allow the AI's voice to play.
     audio.current ??= new Audio();
+    // The drop moves with the voice: route it through an analyser.
+    try {
+      if (!audioCtx.current) {
+        const ctx = new AudioContext();
+        const node = ctx.createAnalyser();
+        node.fftSize = 512;
+        ctx.createMediaElementSource(audio.current).connect(node);
+        node.connect(ctx.destination);
+        audioCtx.current = ctx;
+        analyser.current = node;
+      }
+      void audioCtx.current.resume();
+    } catch {
+      // No Web Audio: the voice still plays, the drop just doesn't pulse with it.
+    }
     setTurns([]);
     setTopic(null);
     void callStrategist({ opening: true, messages: [] });
@@ -283,18 +311,166 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
 
   useEffect(() => () => { generation.current += 1; stopVoices(); }, [stopVoices]);
 
+  // Louder speech, bigger ripple.
+  useEffect(() => {
+    if (!live) return;
+    const samples = new Uint8Array(512);
+    let level = 0;
+    let frame = 0;
+    const tick = (time: number) => {
+      let target = 0;
+      if (statusRef.current === "speaking") {
+        const node = analyser.current;
+        if (node) {
+          node.getByteTimeDomainData(samples);
+          let sum = 0;
+          for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+          target = Math.min(1, Math.sqrt(sum / samples.length) * 4.5);
+        }
+        if (target < 0.02) target = 0.25 + 0.2 * Math.sin(time / 110) * Math.sin(time / 47);
+      }
+      level += (target - level) * (target > level ? 0.45 : 0.12);
+      drop.current?.style.setProperty("--level", level.toFixed(3));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [live]);
+
+  const dropState = status === "recording" ? "listening" : status === "ended" ? "idle" : status;
+  const pill = "inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  const lightPill = cn(pill, "border border-black/10 bg-white/80 text-ink shadow-sm backdrop-blur hover:bg-white");
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
-      {/* The report on the table */}
-      <section aria-labelledby="report-heading" className="glass rounded-[1.75rem] p-6">
-        <p className="font-mono text-xs uppercase tracking-[0.08em] text-muted-foreground">
-          Report · last 14 days{report.demo ? " · demo figures" : ""}
-        </p>
-        <h2 id="report-heading" className="mt-2 text-2xl">{report.businessName}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {live ? "Tap a topic to talk it through." : "Start the meeting, then tap a topic to talk it through."}
-        </p>
-        <ol className="mt-6 space-y-3">
+    <div className="space-y-4">
+      {/* The room: the drop in the middle of a light glass stage */}
+      <section
+        aria-label="Meeting with your Business AI"
+        style={dropVars(dropStyle)}
+        className="glass relative overflow-hidden rounded-[2rem] px-6 pb-8 pt-6"
+      >
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_65%_at_50%_42%,color-mix(in_srgb,var(--drop-tint)_16%,transparent),transparent)]" />
+        <div className="relative flex items-start justify-between gap-3">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Meeting room</p>
+            <h2 className="mt-1 text-xl">{report.businessName}</h2>
+          </div>
+          <div className="relative flex items-center gap-1">
+            <button type="button" onClick={() => setShowTranscript((v) => !v)} aria-pressed={showTranscript} title="Show the conversation" className="rounded-full p-2.5 text-ink/60 hover:bg-white/70 hover:text-ink">
+              <MessageSquareText className="size-4" />
+            </button>
+            <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" className="rounded-full p-2.5 text-ink/60 hover:bg-white/70 hover:text-ink">
+              <Palette className="size-4" />
+            </button>
+            {customizing && (
+              <div className="absolute right-0 top-12 z-20">
+                <DropCustomizer style={dropStyle} onChange={setDropStyle} onClose={() => setCustomizing(false)} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="relative flex flex-col items-center pt-4">
+          <button
+            type="button"
+            onClick={!live ? start : status === "speaking" ? interrupt : undefined}
+            aria-label={!live ? "Start a call" : status === "speaking" ? "Let me speak" : "Your AI"}
+            className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            style={{ width: 236, height: 236, ...dropGlow(dropStyle) }}
+          >
+            {(!live || status === "speaking" || status === "listening" || status === "recording") && (
+              <>
+                <span className="drop-ripple" />
+                <span className="drop-ripple [animation-delay:1.2s]" />
+              </>
+            )}
+            <span ref={drop} className="water-drop" style={{ width: 200, height: 200 }} data-state={dropState} />
+          </button>
+
+          <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">
+            {status === "thinking" ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> Thinking</span> : STATUS_LABEL[status]}
+          </p>
+          {interim && <p className="mt-2 max-w-lg text-center text-sm text-ink/60">{interim}</p>}
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+            {!live ? (
+              <button type="button" onClick={start} className={cn(pill, "bg-ink px-7 text-white hover:bg-ink/90")}>
+                <Phone className="size-4" />
+                {status === "ended" ? "Start a new call" : "Start a call"}
+              </button>
+            ) : (
+              <>
+                {handsFree ? (
+                  <button type="button" onClick={toggleMute} aria-pressed={muted} className={lightPill}>
+                    {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+                    {muted ? "Unmute" : "Mute"}
+                  </button>
+                ) : (
+                  <button type="button" onClick={toggleRecording} disabled={status === "thinking"} className={lightPill}>
+                    <Mic className="size-4" />
+                    {status === "recording" ? "Send" : "Talk"}
+                  </button>
+                )}
+                {status === "speaking" && (
+                  <button type="button" onClick={interrupt} className={lightPill}>
+                    <SkipForward className="size-4" /> Let me speak
+                  </button>
+                )}
+                <button type="button" onClick={end} className={cn(pill, "bg-danger text-white hover:bg-danger/90")}>
+                  <PhoneOff className="size-4" /> End
+                </button>
+              </>
+            )}
+          </div>
+          {error && <p role="alert" className="mt-4 max-w-md text-center text-sm text-danger">{error}</p>}
+        </div>
+
+        {/* The conversation, light, only when they want it */}
+        {showTranscript && (
+          <div className="relative mx-auto mt-8 max-w-2xl">
+            <div ref={scroller} className="max-h-80 space-y-3 overflow-y-auto rounded-2xl border border-black/5 bg-white/70 p-4" aria-live="polite">
+              {turns.length === 0 && !interim && (
+                <p className="text-center text-sm text-muted-foreground">Your AI opens with a briefing on the report, then you talk it through together.</p>
+              )}
+              {turns.map((turn) => (
+                <div key={turn.id} className={cn("flex", turn.role === "you" ? "justify-end" : "justify-start")}>
+                  <p className={cn(
+                    "max-w-[85%] whitespace-pre-line rounded-2xl px-4 py-2.5 text-sm leading-6",
+                    turn.role === "you" ? "bg-[color-mix(in_srgb,var(--drop-tint)_22%,white)] text-ink" : "border border-black/5 bg-white text-ink/90"
+                  )}>
+                    {turn.role === "ai" ? speakable(turn.text) : turn.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={submitTyped} className="mt-3 flex gap-2">
+              <label htmlFor="meeting-input" className="sr-only">Type to your AI</label>
+              <input
+                id="meeting-input"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                disabled={!live}
+                maxLength={4000}
+                placeholder={live ? "Or type here…" : "Start the call to talk or type"}
+                className="h-11 flex-1 rounded-full border border-black/10 bg-white px-5 text-sm text-ink outline-none placeholder:text-ink/35 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              />
+              <button type="submit" disabled={!live || !typed.trim()} aria-label="Send" className="flex size-11 items-center justify-center rounded-full bg-ink text-white disabled:opacity-40">
+                <Send className="size-4" />
+              </button>
+            </form>
+          </div>
+        )}
+      </section>
+
+      {/* The agenda: the report, one tap to talk each part through */}
+      <section aria-labelledby="report-heading" className="glass rounded-[1.75rem] p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="report-heading" className="text-base font-semibold">Agenda</h3>
+          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+            Last 14 days{report.demo ? " · demo figures" : ""} · {live ? "tap a topic to talk it through" : "start the call, then tap a topic"}
+          </p>
+        </div>
+        <ol className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {report.topics.map((t, index) => (
             <li key={t.id}>
               <button
@@ -302,24 +478,22 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
                 onClick={() => discuss(t.id, t.ask)}
                 aria-disabled={!live}
                 className={cn(
-                  "w-full rounded-2xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  topic === t.id ? "border-ink bg-ink text-white" : "border-white/70 bg-white/50 hover:bg-white/80",
+                  "flex h-full w-full flex-col items-stretch justify-start rounded-2xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  topic === t.id ? "border-[color-mix(in_srgb,var(--drop-tint,#7cc4ff)_60%,transparent)] bg-white shadow-sm" : "border-white/70 bg-white/50 hover:bg-white/80",
                   !live && "cursor-default"
                 )}
               >
-                <div className="flex items-center gap-3">
-                  <span className={cn("font-mono text-xs", topic === t.id ? "text-signal" : "text-muted-foreground")}>
-                    0{index + 1}
-                  </span>
-                  <span className="font-heading text-base">{t.title}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-muted-foreground">0{index + 1}</span>
+                  <span className="font-heading text-sm">{t.title}</span>
                 </div>
                 {t.figures.length > 0 && (
-                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
                     {t.figures.map((f) => (
                       <div key={f.label}>
-                        <dt className={cn("text-xs", topic === t.id ? "text-white/60" : "text-muted-foreground")}>{f.label}</dt>
-                        <dd className="text-lg font-semibold tracking-tight">{f.value}</dd>
-                        {f.note && <dd className={cn("text-[11px] leading-4", topic === t.id ? "text-white/50" : "text-muted-foreground")}>{f.note}</dd>}
+                        <dt className="text-[11px] text-muted-foreground">{f.label}</dt>
+                        <dd className="text-base font-semibold tracking-tight">{f.value}</dd>
+                        {f.note && <dd className="text-[10px] leading-4 text-muted-foreground">{f.note}</dd>}
                       </div>
                     ))}
                   </dl>
@@ -328,102 +502,6 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
             </li>
           ))}
         </ol>
-      </section>
-
-      {/* The meeting */}
-      <section aria-label="Meeting with your Business AI" className="glass-dark flex min-h-[38rem] flex-col overflow-hidden rounded-[1.75rem] text-white">
-        <div className="relative flex flex-col items-center px-6 pb-6 pt-10">
-          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-64 bg-[radial-gradient(60%_60%_at_50%_30%,color-mix(in_srgb,var(--signal)_22%,transparent),transparent)]" />
-          <div className="relative flex size-40 items-center justify-center">
-            {(status === "speaking" || status === "listening" || status === "recording") && (
-              <>
-                <span className="motion-safe-anim absolute inset-0 rounded-full border border-signal/50 [animation:ring-out_1.8s_ease-out_infinite]" />
-                <span className="motion-safe-anim absolute inset-0 rounded-full border border-signal/30 [animation:ring-out_1.8s_ease-out_0.9s_infinite]" />
-              </>
-            )}
-            <div
-              className={cn(
-                "voice-orb motion-safe-anim size-32 rounded-full transition-transform duration-500",
-                status === "speaking" && "scale-110",
-                status === "thinking" && "[animation:orb-float_2.4s_ease-in-out_infinite]"
-              )}
-            />
-          </div>
-          <p className="relative mt-6 font-mono text-xs uppercase tracking-[0.08em] text-white/55" role="status" aria-live="polite">
-            {status === "thinking" ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> Thinking</span> : STATUS_LABEL[status]}
-          </p>
-
-          <div className="relative mt-6 flex flex-wrap items-center justify-center gap-2">
-            {!live ? (
-              <button type="button" onClick={start} className="liquid-glass-lime inline-flex h-12 items-center gap-2 rounded-full px-7 text-sm font-semibold">
-                <Video className="size-4" />
-                {status === "ended" ? "Start a new meeting" : "Start meeting"}
-              </button>
-            ) : (
-              <>
-                {handsFree ? (
-                  <button type="button" onClick={toggleMute} aria-pressed={muted} className="liquid-glass-dark inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold">
-                    {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
-                    {muted ? "Unmute" : "Mute"}
-                  </button>
-                ) : (
-                  <button type="button" onClick={toggleRecording} disabled={status === "thinking"} className="liquid-glass-lime inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold disabled:opacity-50">
-                    <Mic className="size-4" />
-                    {status === "recording" ? "Send" : "Talk"}
-                  </button>
-                )}
-                {status === "speaking" && (
-                  <button type="button" onClick={interrupt} className="liquid-glass-dark inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold">
-                    <SkipForward className="size-4" /> Let me speak
-                  </button>
-                )}
-                <button type="button" onClick={end} className="liquid-glass-dark inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold !bg-danger !bg-none">
-                  <PhoneOff className="size-4" /> End
-                </button>
-              </>
-            )}
-          </div>
-          {error && <p role="alert" className="relative mt-4 max-w-md text-center text-sm text-red-300">{error}</p>}
-        </div>
-
-        <div ref={scroller} className="flex-1 space-y-3 overflow-y-auto border-t border-white/10 px-6 py-5" aria-live="polite">
-          {turns.length === 0 && !interim && (
-            <p className="text-center text-sm text-white/45">
-              Your AI opens with a briefing on the report, then you talk it through together.
-            </p>
-          )}
-          {turns.map((turn) => (
-            <div key={turn.id} className={cn("flex", turn.role === "you" ? "justify-end" : "justify-start")}>
-              <p className={cn(
-                "max-w-[85%] whitespace-pre-line rounded-2xl px-4 py-2.5 text-sm leading-6",
-                turn.role === "you" ? "bg-signal text-signal-foreground" : "bg-white/[0.08] text-white/90"
-              )}>
-                {turn.role === "ai" ? speakable(turn.text) : turn.text}
-              </p>
-            </div>
-          ))}
-          {interim && (
-            <div className="flex justify-end">
-              <p className="max-w-[85%] rounded-2xl border border-dashed border-signal/50 px-4 py-2.5 text-sm text-white/70">{interim}</p>
-            </div>
-          )}
-        </div>
-
-        <form onSubmit={submitTyped} className="flex gap-2 border-t border-white/10 p-3">
-          <label htmlFor="meeting-input" className="sr-only">Type to your AI</label>
-          <input
-            id="meeting-input"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            disabled={!live}
-            maxLength={4000}
-            placeholder={live ? "Or type here…" : "Start the meeting to talk or type"}
-            className="h-11 flex-1 rounded-full border border-white/10 bg-white/[0.06] px-5 text-sm text-white outline-none placeholder:text-white/35 focus-visible:ring-2 focus-visible:ring-signal disabled:opacity-50"
-          />
-          <button type="submit" disabled={!live || !typed.trim()} aria-label="Send" className="liquid-glass-lime flex size-11 items-center justify-center rounded-full disabled:opacity-40">
-            <Send className="size-4" />
-          </button>
-        </form>
       </section>
     </div>
   );
