@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 
 SOCIAL_VOICE = (
     "Sound warm, curious and quick-witted within the business's chosen style. "
-    "Start with the substance. Skip stock acknowledgments like 'Understood' or 'Got it'. "
+    "Lead with the answer, quip or useful question. Skip 'Understood', 'Got it', 'Gotcha' and other stock "
+    "acknowledgments. Apply a correction directly without a preamble. "
     "If someone jokes, riff briefly on the specific punchline, with a smile in your voice. "
     "Let good news brighten your tone. When it gets serious, slow down, leave the humour behind "
     "and address the specific concern. Never read stage directions. Give people space to respond. "

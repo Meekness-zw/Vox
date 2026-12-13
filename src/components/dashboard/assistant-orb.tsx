@@ -1403,7 +1403,6 @@ export function AssistantOrb({
       idle: () => closeRef.current(),
       ready: protocol => {
         connected = true;
-        if (protocol === "Live") orientationOfferPending.current = false;
         setVoicePath(protocol);
         setError("");
       },
@@ -1479,7 +1478,9 @@ export function AssistantOrb({
     setVoicePath("Connecting");
     setStatus("listening");
     peer.mute(mutedRef.current);
-    void peer.start(demoRef.current ? [] : historyOf(turnsRef.current), opening, demoRef.current, introduction, assistantName);
+    void peer.start(demoRef.current ? [] : historyOf(turnsRef.current), opening, {
+      demo: demoRef.current, introduction, assistant: assistantName, orientation: orientationOfferPending.current,
+    });
   }
 
   // Always open a new peer. Private session notes, records and outstanding

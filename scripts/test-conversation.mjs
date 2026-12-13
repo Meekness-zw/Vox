@@ -222,7 +222,7 @@ const intro = "Charlie, I'd like you to meet my client Maya. She runs a bakery."
 for (const x of [intro, "This is my client, Tari", "Charlie, meet Rose.", "I have a client here with me."]) {
   assert.equal(invitesGuest(x, "Charlie"), true, x);
 }
-for (const x of ["I meet my client tomorrow.", "Email my client.", "Meet my client next week", "This is my client's invoice"]) {
+for (const x of ["I meet my client tomorrow.", "Email my client.", "Meet my client next week", "Meet my deadlines", "This is my client's invoice"]) {
   assert.equal(invitesGuest(x, "Charlie"), false, x);
 }
 assert.equal(guestName(intro), "Maya");
@@ -235,7 +235,9 @@ const floor = new Floor();
 assert.equal(floor.sample(0, 0.2, 0.1).duck, false);
 assert.equal(floor.sample(30, 0.19, 0.1).duck, false);
 assert.equal(floor.sample(60, 0.17, 0.1).duck, true);
-assert.equal(floor.sample(450, 0, 0).duck, false);
+assert.equal(floor.sample(375, 0.2, 0).duck, true);
+assert.equal(floor.sample(450, 0, 0).duck, true);
+assert.equal(floor.sample(800, 0, 0).duck, false);
 const liveSent = [], liveCaptions = [], requests = [];
 const audio = { muted: false };
 let finishWork;
@@ -253,7 +255,11 @@ room.receive(caption(" want tea?", 200));
 assert.equal(audio.muted, true);
 room.receive(caption("Yes", 500, "output"));
 assert.equal(liveCaptions.at(-1)[1], "Maya, do you want tea?");
-room.receive(caption("Charlie, show my invoices", 2000));
+room.receive(caption("Go on", 1300));
+assert.equal(audio.muted, false);
+room.receive(caption("Charlie, stop!", 2400));
+assert.equal(audio.muted, true);
+room.receive(caption("Charlie, show my invoices", 3900));
 assert.equal(audio.muted, false);
 room.receive(delegate("demo"));
 room.receive(delegate("demo"));

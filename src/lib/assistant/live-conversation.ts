@@ -43,7 +43,8 @@ export class Floor {
     const strong = mic > Math.max(0.017, this.quiet * 3.5);
     if (!strong && !talking) this.quiet += (mic - this.quiet) * 0.04;
     this.loud = strong ? this.loud + 1 : Math.max(0, this.loud - 2);
-    if (this.loud >= 3 && talking) this.duckUntil = now + 350;
+    // Once the caller has the floor, keep it through the assistant's pauses.
+    if (this.loud >= 3 && (talking || now < this.duckUntil)) this.duckUntil = now + 350;
     return { talking, duck: now < this.duckUntil, active: this.loud >= 3 || talking };
   }
 }
@@ -100,7 +101,8 @@ export class LiveConversation {
       const { talking, duck, active } = this.floor.sample(now, input, remote?.() ?? 0);
       if (active) this.lastActive = now;
       this.duck = duck;
-      this.speaker.muted = this.held || duck || !!this.introduction;
+      const muted = this.held || duck || !!this.introduction;
+      if (this.speaker.muted !== muted) this.speaker.muted = muted;
       this.setSpeaking((talking || now < this.captionUntil) && !this.speaker.muted);
       if (!this.work && now - this.lastActive > 120_000) this.hooks.idle();
     }, 30);
@@ -184,7 +186,11 @@ export class LiveConversation {
       } else this.introduction += event.delta;
       this.speaker.muted = true;
     }
-    const cue = quickInterjection(text);
+    const words = text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim();
+    const name = this.assistant.toLowerCase().trim();
+    const command = name && words.startsWith(name + " ") ? words.slice(name.length + 1)
+      : name && words.endsWith(" " + name) ? words.slice(0, -(name.length + 1)) : words;
+    const cue = quickInterjection(command);
     const side = this.demo && aside(text, this.guest, this.assistant);
     if (side || cue === "stop") {
       if (!this.held) this.interrupt();

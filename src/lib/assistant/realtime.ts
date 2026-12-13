@@ -41,7 +41,10 @@ export class RealtimeDrop {
 
   constructor(hooks: VoiceHooks) { this.hooks = hooks; }
 
-  async start(history: Message[], greeting: string, demo = false, introduction = "", assistant = "") {
+  async start(history: Message[], greeting: string, options: {
+    demo?: boolean; introduction?: string; assistant?: string; orientation?: boolean;
+  } = {}) {
+    const { demo = false, introduction = "", assistant = "", orientation = false } = options;
     this.demo = demo;
     this.timer = setTimeout(() => this.fail(), 16500);
     try {
@@ -111,7 +114,7 @@ export class RealtimeDrop {
       await peer.setLocalDescription(offer);
       const response = await apiFetch("/api/assistant/realtime", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sdp: offer.sdp, demo, introduction, quiet: !greeting, returning: history.length > 0 }), signal: this.controller.signal,
+        body: JSON.stringify({ sdp: offer.sdp, demo, introduction, orientation, quiet: !greeting, returning: history.length > 0 }), signal: this.controller.signal,
       });
       if (!response.ok) return this.fail();
       const sdp = await response.text();

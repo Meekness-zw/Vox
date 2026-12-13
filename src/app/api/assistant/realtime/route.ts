@@ -6,7 +6,6 @@ import { getAssistantVoice } from "@/lib/assistant/voice-choice";
 import { getJournal, getStyleNotes } from "@/lib/assistant/style";
 import { speechSpeed } from "@/lib/conversation-style";
 import { requestRealtimeAnswer } from "@/lib/python-bot";
-
 import { voiceInstructions, voiceOpening } from "@/lib/assistant/voice-conversation";
 
 export const maxDuration = 20;
@@ -50,7 +49,10 @@ export async function POST(req: Request) {
       ...journal.map(entry => (entry.summary + " " + entry.openItems).slice(0, 1100)),
     ]),
   ].join("\n");
-  const opening = !duplex || body.quiet ? "" : voiceOpening(demo, introduction, !!body.returning);
+  const opening = !duplex || body.quiet ? ""
+    : !demo && body.orientation === true
+      ? "Greet the host briefly in English. Their new bot is ready for orientation. Ask if they want to start orientation now, then listen."
+      : voiceOpening(demo, introduction, !!body.returning);
   const answer = await requestRealtimeAnswer({
     sdp, instructions, voice, speed: speechSpeed(pace === "slow" || pace === "fast" ? pace : undefined),
     duplex, demo, opening,
