@@ -1,3 +1,4 @@
+import { knowledgeQuery } from "@/lib/conversation-style";
 import { generateReply, type SimpleMessage } from "./agent-runtime";
 import { retrieveContext } from "./rag";
 import { buildConversation } from "./conversation";
@@ -148,9 +149,7 @@ export async function processInboundMessage(input: {
     return { kind: "reply", text: reply, messageId: ack.message.id };
   }
 
-  const latestCustomerMessage = [...history].reverse()
-    .find((message) => message.role === "user")?.content ?? input.body;
-  const context = await retrieveContext(workspaceId, latestCustomerMessage);
+  const context = await retrieveContext(workspaceId, knowledgeQuery(history) || input.body);
   const reply = await generateReply(agent, history, context?.text, {
     workspaceId,
     agentId: agent.id,

@@ -397,7 +397,7 @@ const backgroundWork: AssistantTool = {
   description: "What you're doing in the background for them (bot builds, setups) and how each went.",
   parameters: { type: "object", properties: {} },
   async run(ctx) {
-    const jobs = await recentJobs(ctx.userId);
+    const jobs = await recentJobs(ctx);
     return { data: jobs.map((j) => ({ title: j.title, status: j.status, result: j.result, started: j.createdAt, finished: j.finishedAt })) };
   },
 };
@@ -417,7 +417,7 @@ function forClient(tool: AssistantTool, required = true): AssistantTool {
 
 export function powerToolsFor(ctx: AssistantContext): AssistantTool[] {
   const business = [updateProfile, knowledge, addKnowledge, deleteKnowledge, ...systemsTools];
-  const personal = [webSearch, remember, backgroundWork];
+  const personal = ctx.supporting ? [webSearch, backgroundWork] : [webSearch, remember, backgroundWork];
   return ctx.mode === "admin"
     ? [onboardClient, buildBot, ...business.map((t) => forClient(t)), forClient(exportTool(ctx), false), ...personal]
     : [...business, exportTool(ctx), ...personal];
@@ -425,7 +425,7 @@ export function powerToolsFor(ctx: AssistantContext): AssistantTool[] {
 
 /** For the system prompt: what's running and what just finished. */
 export async function backgroundSummary(ctx: AssistantContext) {
-  const { running, finished } = await jobsFor(ctx.userId);
+  const { running, finished } = await jobsFor(ctx);
   const lines = [
     ...running.map((j) => `Running: ${j.title}`),
     ...finished.map((j) => `${j.status === "done" ? "Finished" : "Failed"}: ${j.title}. ${j.result}`),

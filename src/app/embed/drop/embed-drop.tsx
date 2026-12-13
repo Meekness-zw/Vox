@@ -5,7 +5,7 @@ import { AssistantOrb } from "@/components/dashboard/assistant-orb";
 import { apiFetch, setDropToken } from "@/lib/assistant/client-auth";
 import type { AssistantMode } from "@/lib/assistant/types";
 
-type Me = { mode: AssistantMode; firstName: string };
+type Me = { mode: AssistantMode; firstName: string; conversationScope: string };
 type State = { kind: "checking" } | { kind: "signed-out"; note?: string } | { kind: "ready"; me: Me };
 
 const storageKey = (key: string) => `auvryx.dropToken.${key}`;
@@ -70,7 +70,7 @@ export function EmbedDrop({ embedKey }: { embedKey: string }) {
     if (state.kind !== "ready") postSize(state.kind === "signed-out" && state.note ? 300 : 120, 120);
   }, [state]);
 
-  if (state.kind === "ready") return <AssistantOrb mode={state.me.mode} firstName={state.me.firstName} embedded />;
+  if (state.kind === "ready") return <AssistantOrb key={state.me.conversationScope} conversationScope={state.me.conversationScope} mode={state.me.mode} firstName={state.me.firstName} embedded />;
   if (state.kind === "checking") return null;
   return (
     <div className="fixed bottom-4 right-4 flex items-center gap-2">

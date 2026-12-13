@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Download, ExternalLink, FileSpreadsheet, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
+import { isUserSpeech, quickInterjection, taskReply, turnDelay } from "@/lib/voice/turn-taking";
+import { explicitStyle, speechSpeed, type ConversationStyle } from "@/lib/conversation-style";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
 import { Ears, type Heard } from "@/lib/assistant/ears";
@@ -44,7 +46,6 @@ const recognitionCtor = (): RecognitionCtor | undefined => {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
 const noSubscribe = () => () => {};
-const CARRY_KEY = "auvryx.drop.carry";
 
 /**
  * On a client's own website, ask the drop's script on the page for what's on
@@ -133,39 +134,11 @@ function orientationGreeting(firstName: string, stage: OrientationStage) {
   return `Hi ${name}, I'm ${stage.botName}, the new assistant for ${stage.business}. Before I start talking to your customers, I'd like to learn how the business works from you. In your own words, what does ${stage.business} do, and where do you want to take it?`;
 }
 
-const wordsOf = (text: string) =>
-  text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
-const CUT_IN = /\b(stop|wait|hold on|hang on|hold up|excuse me|sorry|actually|no no)\b/i;
-
-/**
- * Is this the person talking, or the microphone hearing the AI's own voice?
- * Echo is mostly the AI's own words; the person says something new.
- */
-function isUserSpeech(heard: string, aiSaying: string) {
-  const said = wordsOf(heard);
-  if (!said.length) return false;
-  const known = new Set(wordsOf(aiSaying));
-  const cue = heard.match(CUT_IN)?.[0];
-  if (cue && !wordsOf(cue).every((w) => known.has(w))) return true;
-  const novel = said.filter((w) => !known.has(w));
-  // Two new words is someone talking; one clear new word is enough once the
-  // AI's own sentence has moved on (its echo arrives in whole phrases).
-  return (novel.length >= 2 && novel.length / said.length > 0.4) || (said.length === 1 && novel.length === 1 && novel[0].length >= 4);
-}
-
-/** Give people room to think, breathe, and work through a stutter. */
-const END_OF_TURN_MS = 1_600;
-
 function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
   player.src = url;
   player.onended = () => { URL.revokeObjectURL(url); onDone(); };
   return player.play();
 }
-
-const YES = /^(yes|yeah|yep|yup|sure|ok(ay)?|confirm(ed)?|go ahead|do it|please do|correct)\b/i;
-const NO = /^(no|nope|cancel|stop|don'?t|wait|hold on|never ?mind)\b/i;
-/** For anything that can't be undone, "yeah" isn't enough. */
-const CONFIRM = /\b(confirm(ed)?|yes,? (delete|remove|suspend|go ahead)|delete it|remove it|suspend (them|him|her)|that'?s (exactly )?right)\b/i;
 
 /** Words the transcriber wasn't sure of go to the AI too, so it can ask rather than guess. */
 const historyOf = (turns: Turn[]) =>
@@ -174,8 +147,6 @@ const historyOf = (turns: Turn[]) =>
     content: [t.note, t.text, t.unclear?.length ? `[heard unclearly: ${t.unclear.join(", ")}]` : ""].filter(Boolean).join(" "),
   }));
 
-/** "Go on": they paused the AI but want it to carry on. */
-const CONTINUE = /^(go on|go ahead|carry on|continue|keep going|sorry,? go on|no,? (go on|carry on|continue)|it'?s fine,? (go on|continue)|you (were saying|can continue))\b/i;
 /**
  * "End the chat", "that's all", "bye": the drop closes straight away. Only
  * when that's the whole thing they said, so "end the chat with the client
@@ -219,6 +190,7 @@ export function AssistantOrb({
   assistantName,
   orientationOffer,
   embedded = false,
+  conversationScope,
   stage,
 }: {
   mode: AssistantMode;
@@ -229,10 +201,12 @@ export function AssistantOrb({
   orientationOffer?: { href: string; botName: string };
   /** On a client's own dashboard (inside our iframe), not in Auvryx itself. */
   embedded?: boolean;
+  conversationScope?: string;
   /** Run a bot's orientation meeting instead of the dashboard AI. */
   stage?: OrientationStage;
 }) {
   const pathname = usePathname();
+  const carryKey = conversationScope ? `auvryx.drop.carry.${conversationScope}` : "";
   const voiceUrl = stage ? `/api/assistant/voice?orientation=${encodeURIComponent(stage.agentId)}` : "/api/assistant/voice";
   const browserListens = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
   /** Live transcription (ElevenLabs) is running: always listening, in any browser. */
@@ -246,10 +220,10 @@ export function AssistantOrb({
   const onScreen = useSyncExternalStore(noSubscribe, () => true, () => false);
   // Back from opening another page of their site: pick the conversation up again.
   useEffect(() => {
-    if (!embedded) return;
+    if (!embedded || !carryKey) return;
     try {
-      const raw = sessionStorage.getItem(CARRY_KEY);
-      sessionStorage.removeItem(CARRY_KEY);
+      const raw = sessionStorage.getItem(carryKey);
+      sessionStorage.removeItem(carryKey);
       const carried = raw ? (JSON.parse(raw) as { at: number; turns: Turn[] }) : null;
       if (carried && Date.now() - carried.at < 120_000 && Array.isArray(carried.turns)) {
         turnsRef.current = carried.turns;
@@ -257,7 +231,7 @@ export function AssistantOrb({
         queueMicrotask(() => setTurns(carried.turns));
       }
     } catch {}
-  }, [embedded]);
+  }, [embedded, carryKey]);
   /** The drop's look, chosen by the user. */
   const [dropStyle, setDropStyle] = useDropStyle();
   /** The business's one voice, kept the same on every device. */
@@ -298,6 +272,8 @@ export function AssistantOrb({
   const earMode = useRef<"turn" | "barge" | "off">("off");
   /** The AI paused because they started talking; it carries on if they don't. */
   const holding = useRef(false);
+  const pausedClip = useRef(false);
+  const pace = useRef<ConversationStyle["pace"]>(undefined);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** They spoke while the AI was still working out its reply: add to what they said. */
   const mergeNext = useRef(false);
@@ -380,6 +356,9 @@ export function AssistantOrb({
   };
 
   const stopVoices = useCallback(() => {
+    judging.current = null;
+    checking.current = null;
+    pausedClip.current = false;
     if (holding.current) {
       holding.current = false;
       clearTimeout(holdTimer.current);
@@ -441,6 +420,7 @@ export function AssistantOrb({
     let heard = "";
     let echo = 0; // what was heard before they cut in is the AI's own voice
     let latest = "";
+    let tentative = false;
     let pause: ReturnType<typeof setTimeout> | undefined;
     // cutIn: their words are already in what was heard, so keep them.
     // Otherwise the AI just finished: everything heard so far was its echo.
@@ -453,14 +433,16 @@ export function AssistantOrb({
     if (!claimed) bargeClaim.current = claim;
 
     rec.onresult = (event) => {
+      if (rec !== recognition.current) return;
       let partial = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
-        if (result.isFinal) heard += result[0].transcript;
+        if (result.isFinal) heard += " " + result[0].transcript;
         else partial += result[0].transcript;
       }
       if (!claimed) {
-        if (!isUserSpeech(heard.slice(echo) + partial, aiSaying.current)) {
+        const candidate = heard.slice(echo) + partial;
+        if (quickInterjection(candidate) === "resume" || !isUserSpeech(candidate, aiSaying.current)) {
           echo = heard.length; // it was the AI's own voice; forget it
           return;
         }
@@ -468,11 +450,12 @@ export function AssistantOrb({
         cutInRef.current();
         claim(true);
       }
-      latest = (heard.slice(echo) + partial).trim();
+      tentative = Boolean(partial);
+      latest = [heard.slice(echo), partial].join(" ").trim();
       setInterim(latest);
       // Answer as soon as they pause, not when the browser decides they've stopped.
       clearTimeout(pause);
-      if (latest) pause = setTimeout(finish, END_OF_TURN_MS);
+      if (latest) pause = setTimeout(finish, turnDelay(latest));
     };
     // They've paused: answer now rather than waiting for the browser to wind
     // the microphone down (which can add half a second).
@@ -484,7 +467,7 @@ export function AssistantOrb({
       if (bargeClaim.current === claim) bargeClaim.current = null;
       setInterim("");
       try { rec.abort(); } catch {}
-      askRef.current(latest);
+      askRef.current(latest, tentative && pendingRef.current ? [latest] : []);
     };
     rec.onerror = (event) => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
@@ -509,7 +492,7 @@ export function AssistantOrb({
         return;
       }
       const said = (heard.slice(echo).trim() || latest).trim();
-      if (said) askRef.current(said);
+      if (said) askRef.current(said, tentative && pendingRef.current ? [said] : []);
       else if (!mutedRef.current && voiceRef.current) listenRef.current();
       else setStatus("idle");
     };
@@ -526,7 +509,8 @@ export function AssistantOrb({
     if (holding.current) return;
     holding.current = true;
     void audioCtx.current?.suspend();
-    if (audio.current && !audio.current.paused) audio.current.pause();
+    pausedClip.current = Boolean(audio.current && !audio.current.paused);
+    if (pausedClip.current) audio.current?.pause();
     window.speechSynthesis?.pause();
     setStatus("listening");
     clearTimeout(holdTimer.current);
@@ -540,7 +524,8 @@ export function AssistantOrb({
     clearTimeout(holdTimer.current);
     setInterim("");
     void audioCtx.current?.resume();
-    if (audio.current?.src && audio.current.paused && !audio.current.ended) void audio.current.play().catch(() => undefined);
+    if (pausedClip.current) void audio.current?.play().catch(() => undefined);
+    pausedClip.current = false;
     window.speechSynthesis?.resume();
     setStatus("speaking");
   };
@@ -562,31 +547,34 @@ export function AssistantOrb({
    * the current thing first and then turn to the new one.
    */
   const interject = async (text: string, unclear: string[]) => {
-    if (judging.current) {
-      // Still deciding about what they said a moment ago: it's all one thought.
-      judging.current = { text: `${judging.current.text} ${text}`, unclear: [...judging.current.unclear, ...unclear] };
-      return;
-    }
-    judging.current = { text, unclear };
+    const gen = generation.current;
+    const prior = judging.current;
+    const said = prior ? { text: `${prior.text} ${text}`, unclear: [...prior.unclear, ...unclear] } : { text, unclear };
+    judging.current = said;
     const busy = statusRef.current === "thinking" ? "thinking" : "speaking";
-    const was = aiSaying.current;
-    clearTimeout(holdTimer.current); // stay paused while deciding
-    let kind = "answer";
-    try {
-      const response = await apiFetch("/api/assistant", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ interjection: { said: text, aiSaying: was, lastRequest: lastRequest(), busy } }),
-        signal: AbortSignal.timeout(4_000),
-      });
-      if (response.ok) kind = ((await response.json()) as { kind?: string }).kind ?? "answer";
-    } catch {
-      // Can't tell: treat it as something to answer rather than ignore them.
+    clearTimeout(holdTimer.current);
+    // Common interruptions take no network round trip. If more speech comes
+    // in while judging, only the decision on the combined thought can win.
+    let kind: string | null = quickInterjection(said.text);
+    if (!kind) {
+      try {
+        const response = await apiFetch("/api/assistant", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ...(stage ? { orientation: stage.agentId } : {}),
+            interjection: { said: said.text, aiSaying: aiSaying.current, lastRequest: lastRequest(), busy },
+          }),
+          signal: AbortSignal.timeout(1800),
+        });
+        if (response.ok) kind = ((await response.json()) as { kind?: string }).kind ?? null;
+      } catch {
+        // If uncertain, let them take the floor.
+      }
     }
-    const said = judging.current ?? { text, unclear };
+    if (gen !== generation.current || judging.current !== said || mutedRef.current) return;
     judging.current = null;
     setInterim("");
-    const heardUpTo = was.trim() ? `"…${was.trim().slice(-160)}"` : "";
     const stillThinking = statusRef.current === "thinking" && !aiSaying.current.trim();
 
     if (kind === "aside" || kind === "resume") {
@@ -596,17 +584,22 @@ export function AssistantOrb({
     }
     if (kind === "stop") {
       queued.current = null;
+      pendingRef.current = null;
+      setPending(null);
       giveFloor(false);
       return;
     }
     if (kind === "correct") {
       giveFloor(stillThinking);
-      askRef.current(said.text, said.unclear, stillThinking ? "" : `[interrupted while you were saying ${heardUpTo}. They're correcting or changing what they asked: adjust and carry on.]`);
+      askRef.current(said.text, said.unclear, stillThinking ? "" : `[interrupted before the full reply played. They're correcting or changing what they asked: adjust and carry on.]`);
       return;
     }
-    if (busy === "thinking" && stillThinking) {
+    if (kind === "queue" && busy === "thinking" && stillThinking) {
       // Mid-task with nothing said yet: finish it, then turn to this.
-      queued.current = said;
+      queued.current = queued.current ? {
+        text: `${queued.current.text} ${said.text}`,
+        unclear: [...queued.current.unclear, ...said.unclear],
+      } : said;
       setActivity("Noted, I'll get to that next");
       return;
     }
@@ -615,8 +608,8 @@ export function AssistantOrb({
       said.text,
       said.unclear,
       kind === "queue"
-        ? `[interrupted while you were saying ${heardUpTo}. This is a separate new request: tell them you'll finish this first, wrap up your previous point in a sentence or two, then deal with it.]`
-        : `[interrupted while you were saying ${heardUpTo}. Answer this, then pick up where you left off if there was more to say.]`,
+        ? `[interrupted before the full reply played. This is a separate new request: tell them you'll finish this first, wrap up your previous point in a sentence or two, then deal with it.]`
+        : `[interrupted before the full reply played. Answer this, then pick up where you left off if there was more to say.]`,
     );
   };
 
@@ -658,7 +651,7 @@ export function AssistantOrb({
       const response = await apiFetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ addressed: { said: text, recent } }),
+        body: JSON.stringify({ ...(stage ? { orientation: stage.agentId } : {}), addressed: { said: text, recent } }),
         signal: AbortSignal.timeout(4_000),
       });
       if (response.ok) toMe = ((await response.json()) as { toMe?: boolean }).toMe !== false;
@@ -668,7 +661,7 @@ export function AssistantOrb({
     const said = checking.current ?? { text, unclear };
     checking.current = null;
     // Closed, or something else started while deciding.
-    if (gen !== generation.current || earMode.current !== "turn") return;
+    if (gen !== generation.current || earMode.current !== "turn" || mutedRef.current || !voiceRef.current) return;
     setInterim("");
     if (toMe) { askRef.current(said.text, said.unclear); return; }
     // Stay quiet, but show it heard, so they know how to get its attention.
@@ -683,27 +676,27 @@ export function AssistantOrb({
       if (earMode.current === "barge" && statusRef.current === "speaking") hold();
     },
     partial: (text) => {
-      if (mutedRef.current) return;
+      if (mutedRef.current || !voiceRef.current) return;
       if (earMode.current === "turn" || holding.current) setInterim(text);
       if (holding.current && !judging.current) {
         // Still talking: keep the AI paused while they get it out.
         clearTimeout(holdTimer.current);
         holdTimer.current = setTimeout(carryOn, HOLD_MS);
         // Only its own voice coming back: carry on straight away.
-        if (wordsOf(text).length >= 3 && !isUserSpeech(text, aiSaying.current)) carryOn();
+        if (quickInterjection(text) === "resume" || (text.split(/\s+/).length >= 3 && !isUserSpeech(text, aiSaying.current))) carryOn();
       }
     },
     heard: ({ text, unclear }) => {
-      if (mutedRef.current || earMode.current === "off") return;
+      if (mutedRef.current || !voiceRef.current || earMode.current === "off") return;
       // "End the chat": close now, and wait until they tap the drop again.
       if (signOff(assistantName).test(text.trim()) && isUserSpeech(text, aiSaying.current)) { closeRef.current(); return; }
       if (earMode.current === "turn") { setInterim(""); void considerTurn(text, unclear); return; }
       // The AI was talking or working when this was said.
-      if (holding.current && CONTINUE.test(text)) { carryOn(); return; }
-      if (!isUserSpeech(text, aiSaying.current) && wordsOf(text).length > 1) {
+      if (quickInterjection(text) === "resume" || !isUserSpeech(text, aiSaying.current)) {
         if (holding.current) carryOn(); // only its own echo
         return;
       }
+      if (!holding.current && statusRef.current === "speaking") hold();
       void interject(text, unclear);
     },
   };
@@ -766,6 +759,7 @@ export function AssistantOrb({
   /** The person talked over the AI: stop it, but keep the microphone open. */
   cutInRef.current = () => {
     holding.current = false;
+    pausedClip.current = false;
     clearTimeout(holdTimer.current);
     void audioCtx.current?.resume();
     generation.current += 1;
@@ -788,7 +782,7 @@ export function AssistantOrb({
       const utterance = new SpeechSynthesisUtterance(text);
       const natural = naturalBrowserVoice();
       if (natural) utterance.voice = natural;
-      utterance.rate = 1.02;
+      utterance.rate = speechSpeed(pace.current);
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();
       window.speechSynthesis.speak(utterance);
@@ -800,6 +794,7 @@ export function AssistantOrb({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           text,
+          speed: speechSpeed(pace.current),
           voice: chosenVoice.current || defaultVoice.current
             ? `elevenlabs:${chosenVoice.current || defaultVoice.current}`
             : undefined,
@@ -808,13 +803,14 @@ export function AssistantOrb({
       // No neural voice configured: stop asking for one this session.
       if (response.status === 501) neural.current = false;
       if (!response.ok) throw new Error("no neural voice");
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
       return () => new Promise<void>((resolve) => {
+        const url = URL.createObjectURL(blob);
         audio.current ??= new Audio();
-        void audioCtx.current?.resume();
+        if (!holding.current) void audioCtx.current?.resume();
         playClip(audio.current, url, resolve).catch(() => { URL.revokeObjectURL(url); resolve(); });
         audio.current.onerror = () => resolve();
-        audio.current.onpause = () => resolve();
+        audio.current.onpause = () => { if (!holding.current) { URL.revokeObjectURL(url); resolve(); } };
       });
     } catch {
       return browserVoice;
@@ -871,8 +867,10 @@ export function AssistantOrb({
       voiceSession.current = null;
       return null;
     }
-    if (session) defaultVoice.current = session.voiceId;
-    return session && chosenVoice.current && !stage ? { ...session, voiceId: chosenVoice.current } : session;
+    if (!session) return null;
+    defaultVoice.current = session.voiceId;
+    pace.current ??= session.pace;
+    return { ...session, pace: pace.current, voiceId: !stage && chosenVoice.current || session.voiceId };
   }, [stage, voiceUrl]);
 
   /** Say something complete (a greeting, a short reply) in the live voice. */
@@ -1146,6 +1144,7 @@ export function AssistantOrb({
   const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
     if (!clean) return;
+    pace.current = explicitStyle(clean).pace ?? pace.current;
     if (orientationOfferPending.current && orientationOffer) {
       const wantsOrientation = /^(?:(?:yes|yeah|sure|okay|ok)[, ]+)?(?:let'?s (?:do|start)|start) (?:the )?orientation[.! ]*$|^(yes|yeah|sure|okay|ok)[.! ]*$/i.test(clean);
       const later = /^(?:skip(?: it)?(?: for now)?|not now|no thanks|maybe later|later)[.! ]*$/i.test(clean);
@@ -1168,15 +1167,15 @@ export function AssistantOrb({
       }
     }
     if (pendingRef.current) {
-      const strict = pendingRef.current.destructive;
-      if (NO.test(clean)) return cancelTask();
-      if (strict ? CONFIRM.test(clean) : YES.test(clean)) return confirmTask();
-      if (strict && YES.test(clean)) {
-        // A casual "yeah" to a permanent change: ask once more, plainly.
+      const strict = Boolean(pendingRef.current.destructive);
+      const decision = taskReply(clean, strict, unclear.length > 0);
+      if (decision === "cancel") return cancelTask();
+      if (decision === "confirm") return confirmTask();
+      if (decision === "clarify") {
         generation.current += 1;
         stopVoices();
         addTurn({ role: "you", text: clean });
-        const check = "Just to be safe, this one can't be undone. Say \"confirm\" and I'll do it, or \"cancel\".";
+        const check = !strict ? 'I want to be sure I heard you. Say "confirm" or "cancel".' : "Just to be safe, this one can't be undone. Say \"confirm\" and I'll do it, or \"cancel\".";
         addTurn({ role: "ai", text: check });
         speak(check);
         return;
@@ -1201,7 +1200,7 @@ export function AssistantOrb({
       setTurns(kept);
     }
     addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined, note: note || undefined });
-    void call({ messages: historyOf(turnsRef.current) });
+    void call({ messages: historyOf(turnsRef.current).slice(-40) });
   }, [call, cancelTask, confirmTask, orientationOffer, router, speak, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
@@ -1209,9 +1208,9 @@ export function AssistantOrb({
   uiRef.current = (action: UiAction) => {
     if (stage) { if (action.kind === "end") ending.current = true; return; }
     if (action.kind === "host_open") {
-      if (!embedded) return;
+      if (!embedded || !carryKey) return;
       // Their site reloads the drop on the new page; carry the conversation over.
-      try { sessionStorage.setItem(CARRY_KEY, JSON.stringify({ at: Date.now(), turns: turnsRef.current.slice(-30) })); } catch {}
+      try { sessionStorage.setItem(carryKey, JSON.stringify({ at: Date.now(), turns: turnsRef.current.slice(-30) })); } catch {}
       setTimeout(() => window.parent.postMessage({ type: "auvryx-page-open", href: action.href }, "*"), 900);
       return;
     }
@@ -1340,6 +1339,7 @@ export function AssistantOrb({
     setOpen(true);
     ensureAudio();
     startEars();
+    ears.current?.setPaused(mutedRef.current || !voiceRef.current);
     greet(turnsRef.current.length > 0);
   }
 
@@ -1377,6 +1377,8 @@ export function AssistantOrb({
   }
 
   function restart() {
+    reflect();
+    reflectedAt.current = 0;
     generation.current += 1;
     stopVoices();
     queued.current = null;
@@ -1392,6 +1394,7 @@ export function AssistantOrb({
     const next = !voiceOn;
     setVoiceOn(next);
     voiceRef.current = next;
+    ears.current?.setPaused(!next || mutedRef.current);
     if (!next) { generation.current += 1; stopVoices(); setStatus("idle"); }
     else listen();
   }
@@ -1420,7 +1423,15 @@ export function AssistantOrb({
       setMuted(next);
       mutedRef.current = next;
       ears.current?.setPaused(next);
-      if (next) { try { recognition.current?.abort(); } catch {} recognition.current = null; setInterim(""); setStatus("idle"); }
+      if (next) {
+        judging.current = null;
+        checking.current = null;
+        if (holding.current) carryOn();
+        try { recognition.current?.abort(); } catch {}
+        recognition.current = null;
+        setInterim("");
+        if (earMode.current !== "barge") setStatus("idle");
+      }
       else { if (!voiceRef.current) { setVoiceOn(true); voiceRef.current = true; } listen(); }
       return;
     }

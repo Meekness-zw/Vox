@@ -27,6 +27,7 @@ export async function requestPythonReply(input: {
   agent: Agent;
   messages: BotMessage[];
   knowledge?: string;
+  presentation?: string;
   channel?: "voice" | "chat" | "whatsapp" | "sms";
 }): Promise<PythonBotReply> {
   const channel = input.channel ?? (input.agent.type === "voice" ? "voice" : "chat");
@@ -43,6 +44,7 @@ export async function requestPythonReply(input: {
         agent: input.agent,
         messages: input.messages,
         knowledge: input.knowledge ?? "",
+        presentation: input.presentation ?? "",
         channel,
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -410,11 +412,11 @@ export async function requestWebSearch(query: string, context = ""): Promise<{ a
 }
 
 /** MP3 speech from the bot service's ElevenLabs account. */
-export function requestBotSpeech(text: string, voiceId = "") {
+export function requestBotSpeech(text: string, voiceId = "", speed = 1) {
   return fetch(`${baseUrl()}/v1/tts`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ text, voiceId }),
+    body: JSON.stringify({ text, voiceId, speed }),
     signal: AbortSignal.timeout(30_000),
     cache: "no-store",
   });

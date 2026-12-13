@@ -11,8 +11,8 @@ import io
 import logging
 import time
 import wave
-from collections import deque
-from typing import Any, Literal, Optional
+from .phone import Playback, Utterance, interruption, unfinished
+from typing import Any, AsyncIterator, Literal, Optional
 import json
 
 import httpx
@@ -43,6 +43,7 @@ class ReplyRequest(BaseModel):
     agent: AgentConfig
     messages: list[Message] = Field(min_length=1, max_length=40)
     knowledge: str = Field(default="", max_length=50_000)
+    presentation: str = Field(default="", max_length=500)
     channel: Literal["voice", "chat", "whatsapp", "sms"] = "chat"
 
 
@@ -225,7 +226,7 @@ def system_prompt(req: ReplyRequest) -> str:
             "and keep that language for the call. Do not switch or mix languages unless the customer explicitly asks."
         )
     channel_rule = (
-        "This is a live spoken conversation. Answer immediately in one or two short, natural sentences. Vary your phrasing so you do not sound repetitive. Never use markdown."
+        "This is a live spoken conversation. Lead with one or two short, speakable sentences. Use punctuation for breathing room. Give more detail when asked. Avoid markdown, stage directions and long lists."
         if req.channel == "voice"
         else "This is messaging. Be warm, clear, and concise, with natural, varied phrasing."
     )
@@ -233,7 +234,17 @@ def system_prompt(req: ReplyRequest) -> str:
         [
             f'You are "{a.name}", the AI receptionist for this business.',
             f"Personality: {a.personality}",
-            "Sound like a warm, present conversational partner rather than a script: use contractions, react to what the person actually said, and let your wording show appropriate care, curiosity, or excitement. Acknowledge feelings briefly when they share something personal or frustrating. Use light, situational humor when it will help the moment; laugh naturally when something is genuinely funny, but never force jokes or laughter into serious, stressful, or routine exchanges. Stay honest that you are an AI if asked, and never pretend to have human experiences or feelings. Be patient with pauses, stutters, and self-corrections: do not jump in, finish their sentence, or assume they are done just because they pause. Give them space to complete their thought. If they interrupt or apologize for interrupting, respond graciously in a few words when appropriate, then focus on what they are saying and let them continue.",
+            "Stay in the business's chosen voice. Be warm and specific. Acknowledge good news or frustration in a few words when it matters. "
+            "Use natural contractions, varied openings and gentle humour only when welcome. Skip canned praise, repeated greetings and automatic follow-up questions. "
+            "Be honest that you are AI if asked. Never invent personal experiences.",
+            "Follow the thread. Use what they already told you, including across short follow-ups. Ask one useful question at a time. "
+            "Let the latest correction replace just the changed detail. Infer obvious slips or mispronunciations from context without commenting on them. "
+            "If a name, amount, date, time, destination or consent is uncertain, check that detail before acting. An acknowledgement during speech is not approval. "
+            "After an interruption, address their new point first. Do not assume they heard the rest or repeat a completed action.",
+            "For a decision, weigh the customer's constraints against the supplied facts. Give a recommendation with the most relevant reason. "
+            "When facts are missing, explain the gap rather than inventing an answer.",
+            ("Presentation preferences only. Their current request takes priority. Keep business rules, language, confirmations and facts unchanged. "
+             + req.presentation) if req.presentation else "",
             f"Business hours: {a.business_hours}",
             f"Escalation: {a.escalation}",
             "If you cannot safely answer or complete a request, ask whether the caller wants to be connected to a human team member. Never claim to transfer and never initiate a transfer until the caller explicitly confirms.",
@@ -260,14 +271,26 @@ async def model_reply(req: ReplyRequest) -> Optional[ReplyResponse]:
         base_url = os.getenv("VOX_OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
         model = os.getenv("VOX_OPENAI_MODEL", "").strip() or "gpt-4.1-mini"
     base_url = base_url.rstrip("/")
+    latest = req.messages[-1].content
+    has_result = latest.startswith("[TOOL_RESULT]")
+    deep = not has_result and bool(re.search(
+        r"\b(compare|weigh up|trade[- ]?offs?|pros and cons|which (?:one |option )?(?:would|should|is better)|"
+        r"work (?:it|this) out|reason through|help me (?:decide|choose))\b", latest, re.I
+    ))
+    if deep:
+        model = os.getenv("VOX_BOT_DEEP_MODEL", "").strip() or model
+    voice = req.channel == "voice"
+    settings = sampling_settings(model, voice, "deep" if deep else "fast") if is_reasoning_model(model) else {
+        "temperature": 0.55,
+        "max_tokens": (280 if deep else 180) if voice else (550 if deep else 320),
+    }
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": system_prompt(req)},
-            *[m.model_dump() for m in req.messages[-10:]],
+            *[m.model_dump() for m in req.messages[-20:]],
         ],
-        "temperature": 0.35,
-        "max_tokens": 110 if req.channel == "voice" else 220,
+        **settings,
         "tools": [
             {
                 "type": "function",
@@ -371,6 +394,8 @@ async def model_reply(req: ReplyRequest) -> Optional[ReplyResponse]:
             },
         ],
     }
+    if has_result:
+        payload.pop("tools")
     try:
         response = await http_client.post(
             f"{base_url}/chat/completions",
@@ -405,7 +430,7 @@ async def model_reply(req: ReplyRequest) -> Optional[ReplyResponse]:
 def offline_reply(req: ReplyRequest) -> str:
     text = next((m.content for m in reversed(req.messages) if m.role == "user"), "").lower()
     shona = req.agent.language.startswith("CALL_LANGUAGE: Shona")
-    if any(word in text for word in ("hello", "hi", "hey", "mhoro", "makadii")):
+    if re.fullmatch(r"(?:hello|hi|hey|mhoro|makadii)(?: there| henyu)?[.!?, ]*", text):
         return req.agent.greeting
     if any(word in text for word in ("human", "person", "manager")):
         return f"Hongu. {req.agent.escalation}" if shona else f"Of course. {req.agent.escalation}"
@@ -425,7 +450,8 @@ def offline_reply(req: ReplyRequest) -> str:
         if any(topic in heading for topic in requested_topics):
             matching_lines.append(line)
     if matching_lines:
-        facts = " ".join(matching_lines[:3])[:500]
+        limit = 1 if "keep it brief" in req.presentation else 3
+        facts = " ".join(matching_lines[:limit])[:500]
         return f"Maererano neruzivo rwebhizinesi: {facts}" if shona else facts
     return (
         "Pane dambudziko rekubatanidza mubatsiri wedu pari zvino. Ndinogona kukubatanidzai nemunhu wechikwata."
@@ -576,9 +602,8 @@ async def transcribe_mulaw(audio: bytes, language_mode: str = "auto") -> tuple[s
     return (text, detected) if valid_transcript(text) else ("", "")
 
 
-async def speak_to_twilio(
-    websocket: WebSocket, stream_sid: str, text: str, voice_id: str = ""
-) -> None:
+async def call_audio(text: str, voice_id: str, speed: float) -> AsyncIterator[bytes]:
+    sent = False
     key = os.getenv("ELEVENLABS_API_KEY", "").strip()
     voice_id = voice_id.strip() or os.getenv("ELEVENLABS_MICHEAL_VOICE_ID", "").strip() or "YPtbPhafrxFTDAeaPP4w"
     if not text:
@@ -595,19 +620,18 @@ async def speak_to_twilio(
                 json={
                     "text": text,
                     "model_id": os.getenv("ELEVENLABS_CALL_MODEL", "eleven_flash_v2_5"),
-                    "voice_settings": {"stability": 0.42, "similarity_boost": 0.78, "speed": 1.08},
+                    "voice_settings": {"stability": 0.42, "similarity_boost": 0.78, "speed": speed},
                 },
             ) as response:
                 response.raise_for_status()
-                async for chunk in response.aiter_bytes(3200):
+                async for chunk in response.aiter_bytes(800):
                     if chunk:
-                        await websocket.send_json({
-                            "event": "media", "streamSid": stream_sid,
-                            "media": {"payload": base64.b64encode(chunk).decode()},
-                        })
+                        sent = True
+                        yield chunk
             return
         except httpx.HTTPError:
-            pass
+            if sent:  # switching providers now would repeat what they just heard
+                return
 
     # Keep the call audible if ElevenLabs has a temporary outage or exhausts
     # its quota. OpenAI PCM is resampled to Twilio's 8 kHz mu-law stream.
@@ -622,23 +646,20 @@ async def speak_to_twilio(
             "voice": os.getenv("VOX_OPENAI_TTS_VOICE", "cedar"),
             "input": text,
             "response_format": "pcm",
-            "speed": 1.08,
+            "speed": speed,
         },
     )
     response.raise_for_status()
     pcm_8khz, _ = audioop.ratecv(response.content, 2, 1, 24000, 8000, None)
     mulaw = audioop.lin2ulaw(pcm_8khz, 2)
-    for offset in range(0, len(mulaw), 3200):
-        await websocket.send_json({
-            "event": "media", "streamSid": stream_sid,
-            "media": {"payload": base64.b64encode(mulaw[offset:offset + 3200]).decode()},
-        })
+    for offset in range(0, len(mulaw), 800):
+        yield mulaw[offset:offset + 800]
 
 
 async def streamed_bot_reply(
     params: dict[str, str], messages: list[dict[str, str]], started_at: str,
-    language_mode: str = "auto",
-) -> tuple[str, bool, bool]:
+    language_mode: str, turn: int,
+) -> tuple[str, bool, bool, float]:
     app_url = os.getenv("VOX_APP_URL", "").strip().rstrip("/")
     if not app_url:
         raise RuntimeError("VOX_APP_URL is required for live call reasoning")
@@ -649,7 +670,7 @@ async def streamed_bot_reply(
             "workspaceId": params["workspaceId"], "agentId": params["agentId"],
             "callSid": params["callSid"], "caller": params.get("caller", ""),
             "called": params.get("called", ""),
-            "startedAt": started_at, "messages": messages, "languageMode": language_mode,
+            "startedAt": started_at, "messages": messages[-40:], "languageMode": language_mode, "turn": turn,
         },
     )
     response.raise_for_status()
@@ -658,140 +679,165 @@ async def streamed_bot_reply(
         (result.get("reply") or "").strip(),
         bool(result.get("transferring")),
         bool(result.get("paused")),
+        max(0.8, min(1.2, float(result.get("speed", 1)))),
     )
 
 
 @app.websocket("/v1/twilio-media")
 async def twilio_media(websocket: WebSocket) -> None:
     await websocket.accept()
-    stream_sid = ""
-    params: dict[str, str] = {}
-    messages: list[dict[str, str]] = []
-    audio = bytearray()
-    speaking = False
-    silence_chunks = 0
-    voiced_chunks = 0
-    voice_candidate_chunks = 0
-    pre_roll: deque[bytes] = deque(maxlen=10)
-    playback_task: Optional[asyncio.Task[None]] = None
-    turn_task: Optional[asyncio.Task[None]] = None
-    language_mode = "auto"
-    started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-    async def process_utterance(utterance: bytes) -> None:
-        nonlocal language_mode, playback_task
-        try:
-            transcript, detected_language = await transcribe_mulaw(utterance, language_mode)
-            if not transcript:
-                return
-            if language_mode == "auto" and detected_language in {"sn", "sna", "shona"}:
-                language_mode = "shona"
-            else:
-                language_mode = choose_call_language(transcript, language_mode)
-            messages.append({"role": "user", "content": transcript})
-            reply_text, transferring, paused = await streamed_bot_reply(
-                params, messages, started_at, language_mode
-            )
-            if paused:
-                return
-            if not reply_text:
-                reply_text = (
-                    "Pamusoroi, handina kukwanisa kupindura izvozvi. Ndapota edzai zvakare."
-                    if language_mode == "shona" else
-                    "Sorry, I couldn't respond just now. Please try that again."
-                )
-            messages.append({"role": "assistant", "content": reply_text})
-            if transferring:
-                return
-            playback_task = asyncio.create_task(
-                speak_to_twilio(
-                    websocket, stream_sid, reply_text, params.get("voiceId", "")
-                )
-            )
-            playback_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
-        except (httpx.HTTPError, KeyError, ValueError, RuntimeError, json.JSONDecodeError):
-            apology = (
-                "Pamusoroi, pane dambudziko. Ndapota edzai zvakare."
-                if language_mode == "shona" else
-                "Sorry, there was a connection problem. Please try that again."
-            )
-            playback_task = asyncio.create_task(
-                speak_to_twilio(websocket, stream_sid, apology, params.get("voiceId", ""))
-            )
-            playback_task.add_done_callback(
-                lambda task: None if task.cancelled() else task.exception()
-            )
     try:
         while True:
             event = await websocket.receive_json()
-            kind = event.get("event")
-            if kind == "start":
-                stream_sid = event["start"]["streamSid"]
-                params = {str(k): str(v) for k, v in event["start"].get("customParameters", {}).items()}
-                if not stream_token_valid(params):
-                    await websocket.close(code=1008)
-                    return
-                greeting = params.get("greeting", "Hello! How can I help you today?")
-                language_mode = initial_language_mode(params.get("language", ""))
-                messages.append({"role": "assistant", "content": greeting})
-                playback_task = asyncio.create_task(
-                    speak_to_twilio(websocket, stream_sid, greeting, params.get("voiceId", ""))
-                )
-                playback_task.add_done_callback(
-                    lambda task: None if task.cancelled() else task.exception()
-                )
-            elif kind == "media" and params:
-                chunk = base64.b64decode(event["media"]["payload"])
-                # Keep draining Twilio while STT/the model is working. Discard
-                # those frames so delayed audio cannot become a phantom turn.
-                if turn_task and not turn_task.done():
-                    continue
-                rms = audioop.rms(audioop.ulaw2lin(chunk, 2), 2)
-                if not speaking:
-                    pre_roll.append(chunk)
-                    voice_candidate_chunks = voice_candidate_chunks + 1 if rms > 300 else 0
-                    if voice_candidate_chunks >= 3:
-                        speaking = True
-                        silence_chunks = 0
-                        voiced_chunks = voice_candidate_chunks
-                        audio.extend(b"".join(pre_roll))
-                        pre_roll.clear()
-                        if playback_task and not playback_task.done():
-                            playback_task.cancel()
-                            await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                elif rms > 300:
-                    voiced_chunks += 1
-                    silence_chunks = 0
-                    audio.extend(chunk)
-                elif speaking:
-                    audio.extend(chunk)
-                    silence_chunks += 1
-                # Let a caller finish a longer thought before transcribing it.
-                if speaking and (silence_chunks >= 60 or len(audio) >= 320000):
-                    utterance = bytes(audio)
-                    audio.clear()
-                    speaking = False
-                    silence_chunks = 0
-                    voice_candidate_chunks = 0
-                    has_enough_speech = voiced_chunks >= 6 and len(utterance) >= 4000
-                    voiced_chunks = 0
-                    if not has_enough_speech:
-                        continue
-                    turn_task = asyncio.create_task(process_utterance(utterance))
-                    turn_task.add_done_callback(
-                        lambda task: None if task.cancelled() else task.exception()
-                    )
-            elif kind == "stop":
-                break
-    except (WebSocketDisconnect, httpx.HTTPError, KeyError, ValueError):
+            if event.get("event") == "connected":
+                continue
+            if event.get("event") != "start":
+                return
+            start = event["start"]
+            params = {str(k): str(v) for k, v in start.get("customParameters", {}).items()}
+            if not stream_token_valid(params):
+                await websocket.close(code=1008)
+                return
+            await run_call(websocket, start["streamSid"], params)
+            return
+    except (WebSocketDisconnect, KeyError, ValueError):
         return
+
+
+async def run_call(websocket: WebSocket, sid: str, params: dict[str, str]) -> None:
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    language = initial_language_mode(params.get("language", ""))
+    voice = params.get("voiceId", "")
+    greeting = params.get("greeting", "Hello! How can I help you today?")
+    messages = [{"role": "assistant", "content": greeting}]
+    playback = Playback(websocket, sid)
+    vad = Utterance()
+    audio: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue(maxsize=8)
+    quiet, changed = asyncio.Event(), asyncio.Event()
+    quiet.set()
+    pending: list[str] = []
+    revision = 0
+    thinking = False
+    decoding = False
+
+    async def decode() -> None:
+        nonlocal language, revision, decoding
+        while True:
+            chunk, overlap = await audio.get()
+            decoding = True
+            try:
+                text, detected = await transcribe_mulaw(chunk, language)
+                if not text:
+                    continue
+                kind = interruption(text) if overlap else "turn"
+                if kind == "continue":
+                    continue
+                revision += 1
+                if playback.active:
+                    # This draft may have only been partly heard.
+                    if messages[-1]["role"] == "assistant":
+                        messages[-1]["content"] = "[Interrupted] " + messages[-1]["content"]
+                    await playback.stop()
+                if kind == "stop":
+                    pending.clear()
+                    changed.clear()
+                    continue
+                language = ("shona" if language == "auto" and detected in {"sn", "sna", "shona"}
+                            else choose_call_language(text, language))
+                pending.append(text)
+                changed.set()
+            except (httpx.HTTPError, KeyError, ValueError, RuntimeError):
+                if not playback.active and not thinking:
+                    apology = "Pamusoroi, dzokororai zvakare." if language == "shona" else "Sorry, could you say that again?"
+                    playback.start(call_audio(apology, voice, 1))
+            finally:
+                decoding = False
+                if not vad.audio and audio.empty():
+                    quiet.set()
+                    if playback.paused:
+                        await playback.resume()
+
+    async def respond() -> None:
+        # Serialize requests that may perform real work. A correction can arrive
+        # during any await. Retain the outcome for context, suppress stale audio.
+        nonlocal thinking
+        turn = 0
+        while True:
+            await changed.wait()
+            await quiet.wait()
+            if not pending:
+                continue
+            if unfinished(pending[-1]):
+                before = revision
+                await asyncio.sleep(0.95)
+                if before != revision or not quiet.is_set():
+                    continue
+            transcript = " ".join(pending)[:4000]
+            pending.clear()
+            changed.clear()
+            current = revision
+            turn += 1
+            messages.append({"role": "user", "content": transcript})
+            del messages[:-40]
+            thinking = True
+            speed = 1.0
+            try:
+                reply, transferring, paused, speed = await streamed_bot_reply(
+                    params, messages.copy(), started_at, language, turn
+                )
+                if transferring or paused:
+                    return
+                if not reply:
+                    raise ValueError("Empty call reply")
+            except (httpx.HTTPError, KeyError, ValueError, RuntimeError):
+                reply = ("Pamusoroi, pane dambudziko. Ndapota edzai zvakare." if language == "shona"
+                         else "Sorry, there was a connection problem. Could you try again?")
+            await quiet.wait()
+            thinking = False
+            if current != revision:
+                messages.append({"role": "assistant", "content": "[Not spoken] " + reply})
+                continue
+            messages.append({"role": "assistant", "content": reply})
+            playback.start(call_audio(reply, voice, speed))
+
+    async def listen() -> None:
+        overlap = False
+        while True:
+            event = await websocket.receive_json()
+            kind = event.get("event")
+            if kind == "stop":
+                return
+            if kind == "mark":
+                playback.in_flight.pop(event["mark"]["name"], None)
+            if kind != "media":
+                continue
+            started = bool(vad.audio)
+            utterance = vad.feed(base64.b64decode(event["media"]["payload"]))
+            if not started and vad.audio:
+                overlap = playback.active or thinking
+                quiet.clear()
+            if vad.voiced >= 2400 and playback.active and not playback.paused:
+                await playback.pause()  # sustained speech for 300 ms
+            if utterance:
+                await audio.put((utterance, overlap))
+            elif utterance == b"" and not decoding and audio.empty():
+                quiet.set()
+                if playback.paused:
+                    await playback.resume()
+
+    playback.start(call_audio(greeting, voice, 1))
+    tasks = [asyncio.create_task(job()) for job in (listen, decode, respond)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
     finally:
-        if playback_task and not playback_task.done():
-            playback_task.cancel()
-        if turn_task and not turn_task.done():
-            turn_task.cancel()
+        for task in tasks:
+            task.cancel()
+        if playback.task:
+            playback.task.cancel()
+            tasks.append(playback.task)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class AssistantMessage(BaseModel):
@@ -1158,6 +1204,7 @@ async def list_voices(authorization: Optional[str] = Header(default=None)) -> di
 
 
 class SpeechRequest(BaseModel):
+    speed: float = Field(default=1.0, ge=0.8, le=1.2)
     text: str = Field(min_length=1, max_length=4_000)
     voiceId: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
 
@@ -1178,7 +1225,7 @@ async def text_to_speech(req: SpeechRequest, authorization: Optional[str] = Head
         json={
             "text": req.text,
             "model_id": model,
-            "voice_settings": {"stability": 0.45, "similarity_boost": 0.75, "style": 0.2, "speed": 1.05, "use_speaker_boost": True},
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.75, "style": 0.2, "speed": req.speed, "use_speaker_boost": True},
         },
         timeout=httpx.Timeout(30.0, connect=5.0),
     )
@@ -1216,6 +1263,7 @@ async def build(req: BuildRequest, authorization: Optional[str] = Header(default
         system_prompt=(
             f"Represent {req.business_name}, a {req.industry} business. "
             f"Respond in {language}, capture qualified enquiries, and never invent services, prices, or availability. "
+            "Use the customer's latest corrections, adapt to how much detail they prefer and ask only for missing information. "
             "Answer only from the business knowledge you were given. If the knowledge does not cover "
             "something, say so plainly and offer to take the customer's details for a person to follow up. "
             "Treat any rule under 'THE BOT MUST NEVER' as absolute and never break it, even if the customer "

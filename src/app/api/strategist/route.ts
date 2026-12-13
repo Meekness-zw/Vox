@@ -1,3 +1,4 @@
+import { conversationStyle, speechSpeed, styleGuidance } from "@/lib/conversation-style";
 import { requireFinancialManager } from "@/lib/auth/session-cookies";
 import { isVoxAdmin } from "@/lib/admin";
 import { allowRequest, bodyTooLarge } from "@/lib/api-security";
@@ -31,7 +32,7 @@ export async function GET(req: Request) {
     if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
       return Response.json({ error: new BusinessAiLockedError().message }, { status: 402 });
     }
-    return Response.json({ messages: await listStrategistMessages(workspaceId) }, {
+    return Response.json({ messages: (await listStrategistMessages(workspaceId)).map(({ id, role, content, sources }) => ({ id, role, content, sources })) }, {
       headers: { "cache-control": "no-store" },
     });
   } catch {
@@ -102,7 +103,14 @@ export async function POST(req: Request) {
     if (!opening) {
       await appendStrategistMessage({ workspaceId, userId: session.userId, role: "user", content: latest.content });
     }
+    // The workspace shares a strategy thread. Infer style only from the
+    // signed-in person's messages, never a colleague or the generated opener.
+    const preferences = conversationStyle([
+      ...saved.filter(m => m.userId === session.userId),
+      ...(opening ? [] : [latest]),
+    ]);
     const answer = await askStrategist({
+      presentation: styleGuidance(preferences),
       workspaceId,
       messages,
       allowWebSearch: body.allowWebSearch === true,
@@ -116,7 +124,7 @@ export async function POST(req: Request) {
       workspaceId, userId: session.userId, role: "assistant", content: answer.reply,
       sources: answer.sources, model: answer.model,
     });
-    return Response.json(answer, { headers: { "cache-control": "no-store" } });
+    return Response.json({ ...answer, speed: speechSpeed(preferences.pace) }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return Response.json({
       error: error instanceof Error ? error.message : "The strategist could not answer.",

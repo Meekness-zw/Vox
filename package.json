@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types scripts/test-core.mjs && PYTHONPATH=bot-service bot-service/.venv/bin/python -m unittest discover -s bot-service/tests -v",
+    "test": "node --experimental-strip-types scripts/test-core.mjs && node --experimental-transform-types scripts/test-conversation.mjs && PYTHONPATH=bot-service bot-service/.venv/bin/python -m unittest discover -s bot-service/tests -v",
     "db:migrate": "node --env-file=.env --experimental-strip-types scripts/apply-schema.mjs",
     "test:database": "node --env-file=.env --experimental-strip-types scripts/test-database.mjs",
     "test:inbox": "node --env-file=.env --experimental-strip-types scripts/test-inbox.mjs",

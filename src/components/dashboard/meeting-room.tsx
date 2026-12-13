@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, MessageSquareText, Mic, MicOff, Palette, Phone, PhoneOff, Send, SkipForward } from "lucide-react";
+import { watchForCutIn } from "@/lib/voice/browser-cut-in";
 import { cn } from "@/lib/utils";
 import { DropCustomizer, dropGlow, dropVars, useDropStyle, useSharedVoice } from "./drop-style";
 
@@ -104,6 +105,9 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
   const recognition = useRef<Recognition | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const mutedRef = useRef(muted);
+  const speed = useRef(1);
+  const saying = useRef("");
+  const stopWatching = useRef<() => void>(() => {});
   const turnId = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const askRef = useRef<(text: string) => void>(() => {});
@@ -118,6 +122,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
     setTurns((current) => [...current, { id: (turnId.current += 1), role, text }]);
 
   const stopVoices = useCallback(() => {
+    stopWatching.current();
     try { recognition.current?.abort(); } catch {}
     recognition.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
@@ -128,6 +133,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
 
   // Listen for the owner's next turn.
   const listen = useCallback(() => {
+    stopWatching.current();
     const gen = generation.current;
     if (mutedRef.current) { setStatus("listening"); return; }
     const Ctor = recognitionCtor();
@@ -168,10 +174,27 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
 
   useEffect(() => { listenRef.current = listen; }, [listen]);
 
+  const watch = useCallback(() => {
+    stopWatching.current();
+    if (mutedRef.current) return;
+    stopWatching.current = watchForCutIn({
+      output: () => saying.current,
+      interrupt: () => {
+        generation.current++;
+        audio.current?.pause();
+        window.speechSynthesis?.cancel();
+        setStatus("listening");
+      },
+      interim: setInterim,
+      finish: text => text ? askRef.current(text) : listenRef.current(),
+    });
+  }, []);
+
   // Say a reply out loud, then hand the floor back.
   const speak = useCallback(async (text: string) => {
     const gen = generation.current;
     const words = speakable(text);
+    saying.current = words;
     setStatus("speaking");
     const done = () => { if (gen === generation.current) listen(); };
     try {
@@ -180,19 +203,22 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           text: words.slice(0, 4000),
+          speed: speed.current,
           voice: dropStyle.voiceId || defaultVoiceId ? `elevenlabs:${dropStyle.voiceId || defaultVoiceId}` : undefined,
         }),
       });
       if (!response.ok) throw new Error("no neural voice");
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
       if (gen !== generation.current) return;
+      const url = URL.createObjectURL(blob);
       audio.current ??= new Audio();
       await playClip(audio.current, url, done);
     } catch {
+      if (gen !== generation.current) return;
       // The browser's own voice: robotic, but the meeting keeps going.
       if (!("speechSynthesis" in window)) return done();
       const utterance = new SpeechSynthesisUtterance(words);
-      utterance.rate = 1.02;
+      utterance.rate = speed.current;
       utterance.onend = done;
       utterance.onerror = done;
       window.speechSynthesis.speak(utterance);
@@ -203,15 +229,18 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
     const gen = generation.current;
     setStatus("thinking");
     setError("");
+    saying.current = "";
+    watch();
     try {
       const response = await fetch("/api/strategist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode: "meeting", ...payload }),
       });
-      const data = (await response.json()) as { reply?: string; error?: string };
+      const data = (await response.json()) as { reply?: string; error?: string; speed?: number };
       if (!response.ok || !data.reply) throw new Error(data.error || "Your AI could not answer just now.");
       if (gen !== generation.current) return;
+      speed.current = data.speed ?? 1;
       addTurn("ai", data.reply);
       await speak(data.reply);
     } catch (caught) {
@@ -219,7 +248,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
       listen();
     }
-  }, [listen, speak]);
+  }, [listen, speak, watch]);
 
   const ask = useCallback((text: string) => {
     const clean = text.trim();
@@ -271,8 +300,9 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
     const next = !muted;
     setMuted(next);
     mutedRef.current = next;
-    if (next) { try { recognition.current?.abort(); } catch {} recognition.current = null; setInterim(""); }
+    if (next) { stopWatching.current(); try { recognition.current?.abort(); } catch {} recognition.current = null; setInterim(""); }
     else if (status === "listening") listen();
+    else if (status === "speaking" || status === "thinking") watch();
   }
 
   // Push-to-talk for browsers without speech recognition (e.g. Firefox).

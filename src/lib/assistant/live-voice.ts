@@ -1,10 +1,12 @@
+import { speechSpeed, type ConversationStyle } from "../conversation-style";
+
 /**
  * The orb's live voice. Text is streamed into ElevenLabs over one WebSocket
  * while the AI is still writing, and the audio is played the moment it
  * arrives, so the reply is spoken as one continuous, natural take instead
  * of clips stitched together. Browser only.
  */
-export type VoiceSession = { token: string; voiceId: string; model: string };
+export type VoiceSession = { token: string; voiceId: string; model: string; pace?: ConversationStyle["pace"] };
 
 const SAMPLE_RATE = 24_000;
 
@@ -45,7 +47,7 @@ export class LiveVoice {
     this.ws.onopen = () => {
       this.ws.send(JSON.stringify({
         text: " ",
-        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: 1.02 },
+        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: speechSpeed(session.pace) },
         generation_config: { chunk_length_schedule: [120, 160, 250, 290] },
       }));
       for (const message of this.outbox) this.ws.send(message);
@@ -163,7 +165,7 @@ export class LiveVoice {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.out);
-    const lead = this.started ? 0.02 : 0.12;
+    const lead = this.started ? 0.02 : 0.065;
     const startAt = Math.max(this.ctx.currentTime + lead, this.nextAt);
     source.start(startAt);
     this.nextAt = startAt + buffer.duration;

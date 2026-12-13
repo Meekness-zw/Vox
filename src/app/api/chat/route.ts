@@ -1,3 +1,4 @@
+import { knowledgeQuery } from "@/lib/conversation-style";
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
@@ -53,8 +54,7 @@ export async function POST(req: Request) {
   }
 
   // Retrieve relevant knowledge for this turn (RAG), scoped to the workspace.
-  const lastUser = [...history].reverse().find((m) => m.role === "user");
-  const ctx = await retrieveContext(workspaceId, lastUser?.content ?? "");
+  const ctx = await retrieveContext(workspaceId, knowledgeQuery(history));
   const safeConversationId = conversationId && /^[a-zA-Z0-9_-]{1,100}$/.test(conversationId)
     ? conversationId : undefined;
 

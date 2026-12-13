@@ -1,3 +1,5 @@
+import { callerStyle } from "@/lib/voice/caller-style";
+import { knowledgeQuery, speechSpeed } from "@/lib/conversation-style";
 import { timingSafeEqual } from "node:crypto";
 import { generateReply, type SimpleMessage } from "@/lib/agent-runtime";
 import { buildConversation } from "@/lib/conversation";
@@ -95,7 +97,10 @@ export async function POST(req: Request) {
     businessAddress: called || undefined,
     startedAt,
   });
-  const userTurn = messages.filter((message) => message.role === "user").length;
+  // A rolling history eventually contains the same number of caller turns
+  // every time. Use the stream's monotonic counter for long calls.
+  const userTurn = typeof body.turn === "number" && Number.isSafeInteger(body.turn) && body.turn > 0
+    ? body.turn : messages.filter((message) => message.role === "user").length;
   const latestUser = [...messages].reverse().find((message) => message.role === "user");
   if (!latestUser) return Response.json({ error: "No caller message" }, { status: 400 });
   const inbound = await appendConversationMessage({
@@ -185,7 +190,10 @@ export async function POST(req: Request) {
     return Response.json({ reply, transferring, inboxStatus: state.inboxStatus });
   }
 
-  const context = await retrieveContext(workspaceId, latestUser.content);
+  const [context, style] = await Promise.all([
+    retrieveContext(workspaceId, knowledgeQuery(messages)),
+    callerStyle(workspaceId, agentId, caller, conversationId, messages),
+  ]);
   const callAgent = languageMode === "shona"
     ? { ...agent, language: "CALL_LANGUAGE: Shona. Reply only in natural Shona unless the caller explicitly asks to switch to English." }
     : languageMode === "english"
@@ -197,7 +205,7 @@ export async function POST(req: Request) {
     channel: "voice",
     conversationId,
     contactPhone: caller,
-  });
+  }, style);
   const outgoing = await appendBotMessageIfAutomationActive({
     workspaceId,
     conversationId,
@@ -219,5 +227,5 @@ export async function POST(req: Request) {
     durationSec: Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000)),
     messages: complete,
   }), workspaceId);
-  return Response.json({ reply });
+  return Response.json({ reply, speed: speechSpeed(style.pace) });
 }

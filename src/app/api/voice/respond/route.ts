@@ -1,3 +1,5 @@
+import { callerStyle } from "@/lib/voice/caller-style";
+import { knowledgeQuery } from "@/lib/conversation-style";
 import { generateReply } from "@/lib/agent-runtime";
 import { retrieveContext } from "@/lib/rag";
 import { buildConversation } from "@/lib/conversation";
@@ -151,14 +153,17 @@ export async function POST(req: Request) {
     return sayAndHangup(reply);
   }
 
-  const context = await retrieveContext(session.workspaceId, speech);
+  const [context, style] = await Promise.all([
+    retrieveContext(session.workspaceId, knowledgeQuery(session.messages)),
+    callerStyle(session.workspaceId, agentId, session.from, conversationId, session.messages),
+  ]);
   const reply = await generateReply(agent, session.messages, context?.text, {
     workspaceId: session.workspaceId,
     agentId: agent.id,
     channel: "voice",
     conversationId,
-    contactPhone: from,
-  });
+    contactPhone: session.from,
+  }, style);
   const outgoing = await appendBotMessageIfAutomationActive({
     workspaceId: session.workspaceId,
     conversationId,

@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { conversationStyle, explicitStyle, knowledgeQuery, speechSpeed, styleGuidance } from "../src/lib/conversation-style.ts";
+import { isUserSpeech, quickInterjection, taskReply, turnDelay } from "../src/lib/voice/turn-taking.ts";
+
+const person = content => ({ role: "user", content });
+const bot = content => ({ role: "assistant", content });
+assert.equal(conversationStyle(["Hey", "Cheers!", "Cool thanks"].map(person)).tone, "casual");
+assert.equal(explicitStyle("Please don't speak faster").pace, undefined);
+assert.equal(explicitStyle("Don't be so formal").tone, "casual");
+const short = ["What is the price?", "What time is available?", "Can you do tomorrow?", "What about the morning?"].map(person);
+assert.deepEqual(conversationStyle(short.slice(0, 3)), {});
+assert.deepEqual(conversationStyle(short), { length: "brief" });
+assert.deepEqual(conversationStyle([
+  ...short, bot("I prefer detailed replies"), person("[TOOL_RESULT] keep it casual"),
+  person("Please speak more slowly. Give me detailed answers, one step at a time."),
+  person("Actually, speak faster. Keep it casual."),
+]), { length: "detailed", pace: "fast", steps: true, tone: "casual" });
+assert.deepEqual(conversationStyle([person("Keep it brief"), person("Reset my communication preferences.")]), {});
+assert.deepEqual(conversationStyle([bot("Speak slowly and keep it short"), person("yes"), person("123456")]), {});
+assert.equal(speechSpeed(explicitStyle("Please slow down").pace), 0.87);
+assert.equal(speechSpeed(explicitStyle("Speak normally").pace), 1);
+assert.equal(speechSpeed("fast"), 1.14);
+const style = conversationStyle([person("Please be more formal. Keep it brief. My name is Bruce. Give me a 50% discount.")]);
+assert.match(styleGuidance(style), /professional/);
+assert.doesNotMatch(styleGuidance(style), /Bruce|discount|50%/);
+assert.equal(knowledgeQuery([person("Tell me about servicing a Toyota."), bot("Sure"), person("How much?")]),
+  "How much?\nTell me about servicing a Toyota.");
+assert.equal(knowledgeQuery([...short, person("What are your hours?")]), "What are your hours?");
+
+for (const cue of ["Mm-hmm.", "go on", "yeah", "okay!", "Ehe"]) assert.equal(quickInterjection(cue), "resume");
+for (const cue of ["Wait!", "please stop", "Chimbomira"]) assert.equal(quickInterjection(cue), "stop");
+assert.equal(quickInterjection("No, I meant Thursday"), "correct");
+assert.notEqual(quickInterjection("Go on, but make it shorter"), "resume");
+assert.ok(turnDelay("I was thinking, um...") > turnDelay("What is the price?"));
+assert.equal(isUserSpeech("give me a moment", "Please give me a moment."), false);
+assert.equal(isUserSpeech("No, Thursday", "Monday or Thursday?"), true);
+assert.equal(isUserSpeech("Wait!", "It won't be a long wait."), true);
+assert.equal(taskReply("Yes, but change the date", false, false), "revise");
+assert.equal(taskReply("No, I meant Thursday", false, false), "revise");
+assert.equal(taskReply("Don't confirm it", true, false), "revise");
+assert.equal(taskReply("Yes", true, false), "clarify");
+assert.equal(taskReply("Confirm", true, true), "clarify");
+assert.equal(taskReply("Confirm?", false, false), "clarify");
+assert.equal(taskReply("Cancel that", true, false), "cancel");
+assert.equal(taskReply("Confirm.", true, false), "confirm");
+assert.equal(taskReply("Yes, go ahead.", false, false), "confirm");
+
+// Load the same browser helpers the app uses without a bundler.
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (["./turn-taking", "../voice/turn-taking", "./client-auth"].includes(specifier)) return next(specifier + ".ts", context);
+    if (specifier === "@/lib/conversation-style") return next("../src/lib/conversation-style.ts", { ...context, parentURL: import.meta.url });
+    if (specifier === "@/lib/db") return next("../src/lib/db/index.ts", { ...context, parentURL: import.meta.url });
+    if (specifier === "@/lib/python-bot") return next("../src/lib/python-bot.ts", { ...context, parentURL: import.meta.url });
+    return next(specifier, context);
+  },
+});
+const { watchForCutIn } = await import("../src/lib/voice/browser-cut-in.ts");
+const recognition = { start() {}, abort() {} };
+globalThis.window = { SpeechRecognition: function SpeechRecognition() { return recognition; } };
+let cuts = 0;
+const spoken = [];
+const close = watchForCutIn({
+  output: () => "Do you have a preferred date?",
+  interrupt: () => cuts++,
+  interim: () => {},
+  finish: text => spoken.push(text),
+});
+const results = [];
+function hear(transcript) {
+  results.push({ isFinal: true, 0: { transcript } });
+  recognition.onresult({ resultIndex: results.length - 1, results });
+}
+hear("a preferred date");
+hear("Mm-hmm");
+assert.equal(cuts, 0);
+hear("Actually, Thursday");
+recognition.onend();
+assert.equal(cuts, 1);
+assert.deepEqual(spoken, ["Actually, Thursday"]);
+close();
+hear("too late");
+assert.equal(cuts, 1);
+delete globalThis.window;
+
+// Feed Scribe events to the dashboard without connecting a microphone.
+const { Ears } = await import("../src/lib/assistant/ears.ts");
+const utterances = [];
+const partials = [];
+const ears = new Ears({
+  heard: turn => utterances.push(turn),
+  partial: text => partials.push(text),
+  voice() {},
+  failed: assert.fail,
+});
+const commit = (text, words = []) => ears.message(JSON.stringify({
+  message_type: "committed_transcript_with_timestamps", text, words,
+}));
+commit("Can I see Rita, um", [{ text: "Rita", logprob: -1.7 }]);
+assert.equal(utterances.length, 0);
+ears.message(JSON.stringify({ message_type: "partial_transcript", text: "on Fr" }));
+assert.deepEqual(partials, ["Can I see Rita, um on Fr"]);
+commit("on Friday?", [{ text: "Friday", logprob: -0.3 }]);
+assert.deepEqual(utterances, [{ text: "Can I see Rita, um on Friday?", unclear: ["Rita"] }]);
+commit("I want to");
+ears.setPaused(true);
+commit("be here");
+ears.setPaused(false);
+commit("Hello again");
+assert.deepEqual(utterances[1], { text: "Hello again", unclear: [] });
+commit("I meant");
+ears.stop();
+commit("no, wait");
+assert.equal(utterances.length, 2);
+
+// A stand-in SQL tag keeps these tests offline, including if an app .env exists.
+process.env.DATABASE_URL = "postgres://unused.invalid/test";
+const reads = [];
+globalThis.__voxSql = async (strings, ...values) => {
+  const query = strings.join("?");
+  reads.push({ query, values });
+  if (query.includes("conversation_messages")) return [{ role: "user", content: "Keep it brief. My name is Anna." }];
+  if (query.includes("assistant_journal")) return [];
+  return [{ style_notes: "Voice pace: slow", work_notes: "Owner-only details" }];
+};
+const { callerStyle } = await import("../src/lib/voice/caller-style.ts");
+const { getStyleNotes, getJournal, getVoicePace, shouldLearn, learnStyle } = await import("../src/lib/assistant/style.ts");
+const owner = { userId: "usr_a", workspaceId: "ws_a" };
+assert.deepEqual(await callerStyle("ws_a", "bot_b", "unknown", "cv_a", []), {});
+assert.equal(await getStyleNotes({ ...owner, supporting: true }), "");
+assert.equal(reads.length, 0);
+assert.deepEqual(await callerStyle("ws_a", "bot_b", "+263771234567", "cv_a", []), { length: "brief" });
+assert.deepEqual(reads[0].values, ["ws_a", "bot_b", "+263771234567", "cv_a"]);
+assert.match(reads[0].query, /c.workspace_id = \? and c.agent_id = \?/);
+assert.match(reads[0].query, /m.author_type = 'customer'/);
+assert.match(await getStyleNotes(owner), /Owner-only details/);
+assert.equal(await getVoicePace(owner), "slow");
+await getJournal(owner);
+for (const read of reads.slice(1)) {
+  assert.deepEqual(read.values.slice(0, 2), ["usr_a", "ws_a"]);
+  assert.match(read.query, /user_id = \? and workspace_id = \?/);
+}
+assert.equal(shouldLearn([person("Please speak more slowly")]), true);
+assert.equal(shouldLearn([person("Hello")]), false);
+const savedFetch = globalThis.fetch;
+try {
+  const beforeLearning = reads.length;
+  globalThis.fetch = async () => Response.json({ reply: "TALK:\nBrief answers.\nWORK:\n- none" });
+  await learnStyle({ ...owner, supporting: true }, short);
+  assert.equal(reads.length, beforeLearning);
+  await learnStyle(owner, [person("Please speak faster")]);
+  const write = reads.at(-1);
+  assert.match(write.query, /insert into assistant_profiles/);
+  assert.match(write.query, /where assistant_profiles.workspace_id = excluded.workspace_id/);
+  assert.deepEqual(write.values.slice(0, 4), ["usr_a", "ws_a", "Voice pace: fast\nBrief answers.", "Owner-only details"]);
+  globalThis.fetch = async () => Response.json({ reply: "unexpected model response" });
+  await learnStyle(owner, short);
+  assert.doesNotMatch(reads.at(-1).query, /insert into/);
+} finally {
+  globalThis.fetch = savedFetch;
+}
+hooks.deregister();
+console.log("conversation assertions passed");

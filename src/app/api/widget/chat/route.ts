@@ -1,3 +1,4 @@
+import { knowledgeQuery } from "@/lib/conversation-style";
 import { generateReply, type SimpleMessage } from "@/lib/agent-runtime";
 import { buildConversation } from "@/lib/conversation";
 import { retrieveContext } from "@/lib/rag";
@@ -252,7 +253,7 @@ export async function POST(req: Request) {
     });
   }
 
-  const context = await retrieveContext(workspaceId, last);
+  const context = await retrieveContext(workspaceId, knowledgeQuery(history));
   const reply = await generateReply(agent, history, context?.text, {
     workspaceId,
     agentId: agent.id,

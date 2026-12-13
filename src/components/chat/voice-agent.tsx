@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Mic, Square, Volume2, Loader2, AlertCircle, Repeat } from "lucide-react";
+import { watchForCutIn } from "@/lib/voice/browser-cut-in";
 import { Logo } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +71,9 @@ export function VoiceAgent({
   const handleUserSpeechRef = useRef<(text: string) => void>(() => {});
   const endCallRef = useRef<() => void>(() => {});
   const callGenerationRef = useRef(0);
+  const speed = useRef(1);
+  const saying = useRef("");
+  const stopWatching = useRef<() => void>(() => {});
 
   const pickVoice = useCallback(() => {
     const load = () => {
@@ -99,6 +103,9 @@ export function VoiceAgent({
   useEffect(() => {
     if (supported) pickVoice();
     return () => {
+      activeRef.current = false;
+      callGenerationRef.current++;
+      stopWatching.current();
       try {
         recognitionRef.current?.abort();
         window.speechSynthesis?.cancel();
@@ -109,13 +116,17 @@ export function VoiceAgent({
   }, [pickVoice, supported]);
 
   useEffect(() => { turnsRef.current = turns; }, [turns]);
-  useEffect(() => { handsFreeRef.current = handsFree; }, [handsFree]);
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+    if (!handsFree) stopWatching.current();
+  }, [handsFree]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [turns, interim, status]);
 
   const browserSpeak = useCallback((text: string, onDone: () => void) => {
+    const generation = callGenerationRef.current;
     try {
       window.speechSynthesis.cancel();
       // Speak sentence-by-sentence so intonation resets naturally and there are
@@ -128,13 +139,14 @@ export function VoiceAgent({
       setStatus("speaking");
       let i = 0;
       const speakNext = () => {
+        if (generation !== callGenerationRef.current) return;
         if (i >= sentences.length) {
           onDone();
           return;
         }
         const u = new SpeechSynthesisUtterance(sentences[i++]);
         if (voiceRef.current) u.voice = voiceRef.current;
-        u.rate = 0.97; // a touch slower reads as calmer / more natural
+        u.rate = speed.current;
         u.pitch = 1.0;
         u.onend = speakNext;
         u.onerror = () => onDone();
@@ -148,18 +160,25 @@ export function VoiceAgent({
 
   /** Speak via neural TTS (human voice) when available; else browser voice. */
   const speak = useCallback(
-    async (text: string, onDone: () => void) => {
+    async (text: string, finished: () => void) => {
       const generation = callGenerationRef.current;
+      saying.current = text;
+      const onDone = () => {
+        if (generation !== callGenerationRef.current || !activeRef.current) return;
+        stopWatching.current();
+        finished();
+      };
       try {
         const res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, voice: agentVoice }),
+          body: JSON.stringify({ text, voice: agentVoice, speed: speed.current }),
         });
         const ct = res.headers.get("content-type") ?? "";
         if (res.ok && ct.includes("audio")) {
+          const blob = await res.blob();
           if (generation !== callGenerationRef.current || !activeRef.current) return;
-          const url = URL.createObjectURL(await res.blob());
+          const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           audioRef.current = audio;
           setStatus("speaking");
@@ -171,7 +190,7 @@ export function VoiceAgent({
           audio.onended = finish;
           audio.onerror = () => {
             URL.revokeObjectURL(url);
-            browserSpeak(text, onDone);
+            if (generation === callGenerationRef.current) browserSpeak(text, onDone);
           };
           await audio.play();
           return;
@@ -191,12 +210,30 @@ export function VoiceAgent({
       window.speechSynthesis.cancel();
       if (audioRef.current) {
         audioRef.current.pause();
+        URL.revokeObjectURL(audioRef.current.src);
         audioRef.current = null;
       }
     } catch {}
   }, []);
 
+  const watch = useCallback(() => {
+    stopWatching.current();
+    if (!handsFreeRef.current) return;
+    stopWatching.current = watchForCutIn({
+      output: () => saying.current,
+      interrupt: () => { stopSpeaking(); setStatus("listening"); },
+      interim: setInterim,
+      finish: text => {
+        if (text) handleUserSpeechRef.current(text);
+        else startListeningRef.current();
+      },
+    });
+  }, [stopSpeaking]);
+
   const startListening = useCallback(() => {
+    if (!activeRef.current || recognitionRef.current) return;
+    stopWatching.current();
+    const generation = callGenerationRef.current;
     const Ctor: SpeechRecognitionCtor | undefined =
       (window as unknown as { SpeechRecognition?: SpeechRecognitionCtor })
         .SpeechRecognition ||
@@ -222,7 +259,7 @@ export function VoiceAgent({
       let interimText = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
+        if (r.isFinal) finalText += " " + r[0].transcript;
         else interimText += r[0].transcript;
       }
       setInterim(interimText);
@@ -237,7 +274,11 @@ export function VoiceAgent({
     };
     rec.onend = async () => {
       recognitionEnded = true;
-      if (recognitionRef.current === rec) recognitionRef.current = null;
+      if (recognitionRef.current !== rec || generation !== callGenerationRef.current || !activeRef.current) {
+        microphoneStream?.getTracks().forEach(track => track.stop());
+        return;
+      }
+      recognitionRef.current = null;
       setInterim("");
       let text = finalText.trim();
       if (recorder && recorder.state !== "inactive") {
@@ -261,6 +302,7 @@ export function VoiceAgent({
           }
         }
       }
+      if (generation !== callGenerationRef.current || !activeRef.current) return;
       if (text) {
         handleUserSpeechRef.current(text);
       } else if (activeRef.current && handsFreeRef.current) {
@@ -274,7 +316,7 @@ export function VoiceAgent({
     void (async () => {
       try {
         microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (recognitionEnded || !activeRef.current) {
+        if (recognitionEnded || !activeRef.current || generation !== callGenerationRef.current) {
           microphoneStream.getTracks().forEach((track) => track.stop());
           return;
         }
@@ -286,6 +328,7 @@ export function VoiceAgent({
       } catch {
         // Browser recognition still works when MediaRecorder is unavailable.
       }
+      if (!activeRef.current || generation !== callGenerationRef.current) return;
       try {
         rec.start();
       } catch {
@@ -299,8 +342,11 @@ export function VoiceAgent({
       const generation = callGenerationRef.current;
       const userTurn: Turn = { role: "user", text };
       const next = [...turnsRef.current, userTurn];
+      turnsRef.current = next;
       setTurns(next);
       setStatus("thinking");
+      saying.current = "";
+      watch();
 
       try {
         const res = await fetch("/api/voice-demo", {
@@ -308,7 +354,7 @@ export function VoiceAgent({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             agentId,
-            messages: next.map((t) => ({
+            messages: next.slice(-30).map((t) => ({
               role: t.role === "user" ? "user" : "assistant",
               content: t.text,
             })),
@@ -316,19 +362,22 @@ export function VoiceAgent({
         });
         const data = await res.json();
         if (generation !== callGenerationRef.current || !activeRef.current) return;
+        if (typeof data.speed === "number") speed.current = data.speed;
         const reply: string = data.reply ?? "Sorry, I didn't catch that.";
-        setTurns((t) => [...t, { role: "agent", text: reply }]);
+        turnsRef.current = [...next, { role: "agent", text: reply }];
+        setTurns(turnsRef.current);
         speak(reply, () => {
           if (activeRef.current && handsFreeRef.current) startListeningRef.current();
           else setStatus("idle");
         });
       } catch {
         if (generation !== callGenerationRef.current || !activeRef.current) return;
+        stopWatching.current();
         setError("Couldn't reach the agent. Please try again.");
         setStatus("idle");
       }
     },
-    [agentId, speak]
+    [agentId, speak, watch]
   );
 
   useEffect(() => { startListeningRef.current = startListening; }, [startListening]);
@@ -340,26 +389,28 @@ export function VoiceAgent({
     setTurns([]);
     setActive(true);
     activeRef.current = true;
-    // Speak the greeting, then start listening.
-    setTurns([{ role: "agent", text: greeting }]);
+    speed.current = 1;
+    turnsRef.current = [{ role: "agent", text: greeting }];
+    setTurns(turnsRef.current);
+    setStatus("speaking");
+    watch();
     speak(greeting, () => {
       if (activeRef.current) startListening();
     });
-  }, [greeting, speak, startListening]);
+  }, [greeting, speak, startListening, watch]);
 
   const endCall = useCallback(() => {
-    callGenerationRef.current += 1;
+    stopWatching.current();
+    stopSpeaking();
     activeRef.current = false;
     setActive(false);
     setStatus("idle");
     setInterim("");
     try {
       recognitionRef.current?.abort();
-      window.speechSynthesis.cancel();
-      audioRef.current?.pause();
-      audioRef.current = null;
+      recognitionRef.current = null;
     } catch {}
-  }, []);
+  }, [stopSpeaking]);
 
   useEffect(() => { endCallRef.current = endCall; }, [endCall]);
 
@@ -412,7 +463,7 @@ export function VoiceAgent({
               ? "border-primary bg-accent text-accent-foreground"
               : "border-border text-muted-foreground hover:bg-muted"
           )}
-          title="When on, the agent keeps listening after it replies"
+          title="Keep listening during replies so you can interrupt"
         >
           <Repeat className="size-3" /> Hands-free
         </button>
@@ -461,7 +512,7 @@ export function VoiceAgent({
             <MicOrb
               status={status}
               onClick={() => {
-                if (status === "speaking") {
+                if (status === "speaking" || status === "thinking") {
                   stopSpeaking();
                   startListening();
                 } else if (status === "idle") {

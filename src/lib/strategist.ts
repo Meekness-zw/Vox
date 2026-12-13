@@ -14,6 +14,7 @@ export const MAX_STRATEGIST_MESSAGE = 4_000;
 const MEETING_STYLE = [
   "Conversation mode: live voice meeting with the business owner. Your reply will be read aloud.",
   "Speak in short, natural sentences, like a sharp colleague in a meeting.",
+  "Respond to their concern first. Accept corrections without restarting the explanation. Infer obvious speech slips, but clarify uncertain names or figures before relying on them.",
   "No markdown, headings, bullet points, tables, links or emoji. Say numbers the way a person would.",
   "Keep each reply under about 120 words unless the owner asks for detail, and end with a short question when it helps the meeting move on.",
 ].join(" ");
@@ -86,6 +87,7 @@ export async function askStrategist(input: {
   allowWebSearch?: boolean;
   /** "meeting": the reply is read aloud in the meeting room. */
   style?: "chat" | "meeting";
+  presentation?: string;
   /** What the AI is called (Charlie on the admin, the business's own name otherwise). */
   assistantName?: string;
 }): Promise<StrategistAnswer> {
@@ -104,9 +106,11 @@ export async function askStrategist(input: {
       ? `YOUR NAME IS ${input.assistantName}. When they say "${input.assistantName}" they mean you. Never call yourself anything else, even if earlier messages did.\n\n${context.businessContext}`
       : context.businessContext,
     financialSummary: context.financialSummary,
-    operationsSummary: input.style === "meeting"
-      ? `${context.operationsSummary}\n\n${MEETING_STYLE}`
-      : context.operationsSummary,
+    operationsSummary: [
+      context.operationsSummary,
+      input.style === "meeting" && MEETING_STYLE,
+      input.presentation && `Communication defaults unless asked otherwise: ${input.presentation}`,
+    ].filter(Boolean).join("\n\n"),
     allowWebSearch: input.allowWebSearch,
   });
 }

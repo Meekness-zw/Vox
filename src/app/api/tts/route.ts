@@ -16,10 +16,11 @@ export const maxDuration = 30;
 export async function POST(req: Request) {
   if (bodyTooLarge(req, 32_000)) return Response.json({ error: "Request is too large." }, { status: 413 });
   if (!(await allowRequest(req, "tts", 120))) return Response.json({ error: "Too many requests." }, { status: 429 });
-  let body: { text?: string; voice?: string };
+  let body: { text?: string; voice?: string; speed?: number };
   try { body = await req.json(); }
   catch { return Response.json({ error: "Invalid JSON body" }, { status: 400 }); }
   const { text, voice } = body;
+  const speed = typeof body.speed === "number" ? Math.max(0.8, Math.min(1.2, body.speed)) : 1;
   if (!text?.trim()) {
     return Response.json({ error: "No text" }, { status: 400 });
   }
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
             stability: 0.45,
             similarity_boost: 0.75,
             style: 0.2,
-            speed: 1.08,
+            speed,
             use_speaker_boost: true,
           },
         }),
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
   // 2) ElevenLabs through the bot service, which holds the key for calls.
   if (!elevenKey && process.env.VOX_BOT_SERVICE_URL) {
     const voiceId = voice ? resolveElevenLabsVoiceId(voice) : "";
-    const res = await requestBotSpeech(text, voiceId).catch(() => null);
+    const res = await requestBotSpeech(text, voiceId, speed).catch(() => null);
     if (res?.ok && res.body) {
       return new Response(res.body, {
         headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
@@ -77,6 +78,7 @@ export async function POST(req: Request) {
       const { audio } = await generateSpeech({
         model: process.env.VOX_TTS_MODEL ?? "openai/gpt-4o-mini-tts",
         text,
+        speed,
         voice: process.env.VOX_TTS_VOICE_NAME ?? "shimmer",
       });
       return new Response(Buffer.from(audio.uint8Array), {

@@ -1,5 +1,6 @@
 "use client";
 
+import { unfinished } from "../voice/turn-taking";
 import { apiFetch } from "./client-auth";
 
 /**
@@ -27,8 +28,8 @@ export type EarsEvents = {
 };
 
 const RATE = 16_000;
-/** Allow thinking pauses and stutters before committing a spoken turn. */
-const SILENCE_SECS = 1.25;
+/** Commit clean sentences quickly. Hold unfinished thoughts locally. */
+const SILENCE_SECS = 0.6;
 /** Sound must last this long to count as someone talking, not a click or cough. */
 const VOICE_MS = 160;
 /** Words Scribe gave less confidence than this are flagged as unclear. */
@@ -63,6 +64,8 @@ export class Ears {
   private processor: ScriptProcessorNode | null = null;
   private socket: WebSocket | null = null;
   private pending: Int16Array[] = [];
+  private fragment: Heard | null = null;
+  private fragmentTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private paused = false;
   private connecting = false;
@@ -94,6 +97,11 @@ export class Ears {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
+      if (this.closed) {
+        this.stream.getTracks().forEach(track => track.stop());
+        this.stream = null;
+        return;
+      }
       const ctx = new AudioContext();
       const source = ctx.createMediaStreamSource(this.stream);
       // ScriptProcessor is old but works everywhere, and needs no extra file.
@@ -115,11 +123,17 @@ export class Ears {
   /** Muted: nothing is sent or detected, but the microphone stays ready. */
   setPaused(paused: boolean) {
     this.paused = paused;
+    if (paused) {
+      clearTimeout(this.fragmentTimer);
+      this.fragment = null;
+      this.pending = [];
+    }
     this.loudSince = 0;
     this.talking = false;
   }
 
   stop() {
+    this.setPaused(true);
     this.closed = true;
     try { this.socket?.close(); } catch {}
     this.socket = null;
@@ -142,6 +156,7 @@ export class Ears {
         return;
       }
       const { token } = (await response.json()) as { token: string };
+      if (this.closed) return;
       const params = new URLSearchParams({
         model_id: "scribe_v2_realtime",
         token,
@@ -172,12 +187,27 @@ export class Ears {
     }
   }
 
+  private waitForMore(ms: number) {
+    clearTimeout(this.fragmentTimer);
+    this.fragmentTimer = setTimeout(() => {
+      const heard = this.fragment;
+      this.fragment = null;
+      if (heard && !this.paused && !this.closed && !/^(?:um+|uh+|erm+)[., ]*$/i.test(heard.text)) {
+        this.on.heard(heard);
+      }
+    }, ms);
+  }
+
   private message(raw: string) {
+    if (this.closed || this.paused) return;
     let event: { message_type?: string; text?: string; error?: string; words?: { text: string; type?: string; logprob?: number }[] | null };
     try { event = JSON.parse(raw); } catch { return; }
     const type = event.message_type ?? "";
     if (type === "partial_transcript") {
-      if (event.text?.trim()) this.on.partial(event.text.trim());
+      if (event.text?.trim()) {
+        if (this.fragment) this.waitForMore(2400);
+        this.on.partial([this.fragment?.text, event.text.trim()].filter(Boolean).join(" "));
+      }
     } else if (type === "committed_transcript_with_timestamps") {
       const text = event.text?.trim() ?? "";
       if (!text) return;
@@ -185,7 +215,18 @@ export class Ears {
         .filter((w) => w.type !== "spacing" && typeof w.logprob === "number" && w.logprob < UNSURE_LOGPROB)
         .map((w) => w.text.trim())
         .filter((w) => w.length > 1);
-      this.on.heard({ text, unclear });
+      const heard = this.fragment ? {
+        text: `${this.fragment.text} ${text}`,
+        unclear: [...this.fragment.unclear, ...unclear],
+      } : { text, unclear };
+      clearTimeout(this.fragmentTimer);
+      this.fragment = null;
+      if (unfinished(text) && heard.text.length < 3500) {
+        this.fragment = heard;
+        this.waitForMore(1100);
+      } else {
+        this.on.heard(heard);
+      }
     } else if (type === "auth_error" || type === "quota_exceeded" || type === "unaccepted_terms") {
       this.closed = true;
       this.on.failed(type);
@@ -223,6 +264,7 @@ export class Ears {
       if (!this.loudSince) this.loudSince = now;
       if (!this.talking && now - this.loudSince >= VOICE_MS) {
         this.talking = true;
+        if (this.fragment) this.waitForMore(2400);
         this.on.voice();
       }
     } else {

@@ -1,3 +1,4 @@
+import { conversationStyle, knowledgeQuery, speechSpeed } from "@/lib/conversation-style";
 import { getAgent, agents } from "@/lib/data";
 import { generateReply, type SimpleMessage } from "@/lib/agent-runtime";
 import { retrieveContext } from "@/lib/rag";
@@ -36,15 +37,15 @@ export async function POST(req: Request) {
     return Response.json({ error: "Invalid conversation" }, { status: 400 });
   }
 
-  const lastUser = [...history].reverse().find((m) => m.role === "user");
-  const ctx = await retrieveContext(workspaceId, lastUser?.content ?? "");
+  const ctx = await retrieveContext(workspaceId, knowledgeQuery(history));
+  const style = conversationStyle(history);
   const reply = await generateReply(agent, history, ctx?.text, session ? {
     workspaceId,
     agentId: agent.id,
     channel: "voice",
     conversationId: `demo_${session.userId}_${Date.now()}`,
     contactEmail: session.email,
-  } : undefined);
+  } : undefined, style);
 
-  return Response.json({ reply, sources: ctx?.sources ?? [] });
+  return Response.json({ reply, speed: speechSpeed(style.pace), sources: ctx?.sources ?? [] });
 }

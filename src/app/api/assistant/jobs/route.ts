@@ -5,7 +5,7 @@ import { jobsFor, markAnnounced } from "@/lib/assistant/jobs";
 export async function GET(req: Request) {
   const session = await assistantSession(req);
   if (!session) return Response.json({ running: [], finished: [] }, { status: 401 });
-  return Response.json(await jobsFor(session.userId), { headers: { "cache-control": "no-store" } });
+  return Response.json(await jobsFor(session), { headers: { "cache-control": "no-store" } });
 }
 
 /** They've been told: don't announce these again. */
@@ -14,6 +14,6 @@ export async function POST(req: Request) {
   if (!session) return Response.json({ error: "Sign in first." }, { status: 401 });
   const body = (await req.json().catch(() => ({}))) as { ids?: unknown };
   const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string").slice(0, 50) : [];
-  await markAnnounced(session.userId, ids);
+  await markAnnounced(session, ids);
   return Response.json({ ok: true });
 }

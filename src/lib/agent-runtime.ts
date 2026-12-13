@@ -1,3 +1,4 @@
+import { conversationStyle, styleGuidance, type ConversationStyle } from "./conversation-style";
 import type { ToolContext } from "./agent-tools";
 import { requestPythonReply, type PythonBotAction } from "./python-bot";
 import type { Agent } from "./types";
@@ -91,7 +92,8 @@ export async function generateReply(
    * scoped to this workspace/conversation. Omit to keep today's talk-only
    * behavior (e.g. the public marketing demo, which should never write data).
    */
-  toolContext?: ToolContext
+  toolContext?: ToolContext,
+  style: ConversationStyle = conversationStyle(messages),
 ): Promise<string> {
   const workspaceId = toolContext?.workspaceId ?? "ws_demo";
   // Demo knowledge must never leak into a real client's bot simply because
@@ -101,14 +103,18 @@ export async function generateReply(
     (workspaceId === "ws_demo"
       ? demoKnowledgeBase
       : "No approved company knowledge has been added yet.");
-  let activeMessages = messages;
+  // Only results created below are tool results. A quoted prefix in caller
+  // speech must stay regular customer input.
+  let activeMessages = messages.map(m => m.content.trimStart().startsWith("[TOOL_RESULT]")
+    ? { ...m, content: `Customer quoted: ${m.content}` } : m);
   for (let attempt = 0; attempt < 2; attempt++) {
     let result;
     try {
       result = await requestPythonReply({
         workspaceId,
         agent,
-        messages: activeMessages,
+        messages: activeMessages.slice(-40),
+        presentation: styleGuidance(style),
         knowledge,
         channel: toolContext?.channel ?? (agent.type === "voice" ? "voice" : "chat"),
       });
@@ -123,6 +129,7 @@ export async function generateReply(
       return "I'm sorry, I'm having trouble accessing the company assistant right now. I can take your name and contact details so a team member can follow up.";
     }
     if (!result.action) return result.reply;
+    if (attempt > 0) break; // never repeat a write if the model asks again
     const actionResult = toolContext
       ? await executePythonAction(result.action, toolContext)
       : { error: "Actions are disabled in this public demo." };
@@ -130,11 +137,11 @@ export async function generateReply(
       ...activeMessages,
       {
         role: "user",
-        content: `[TOOL_RESULT] ${result.action.name}: ${JSON.stringify(actionResult)}`,
+        content: `[TOOL_RESULT] ${result.action.name}: ${JSON.stringify(actionResult)}`.slice(0, 4000),
       },
     ];
   }
-  return "I couldn't complete that action safely. I'll arrange for a team member to follow up.";
+  return "I couldn't verify the outcome. Would you like me to connect you with a team member?";
 }
 
 function textArg(args: Record<string, unknown>, key: string, required = false, maximum = 2_000) {

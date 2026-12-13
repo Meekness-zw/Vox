@@ -8,7 +8,7 @@ export async function GET(req: Request) {
   const ctx = await assistantContextFor(session);
   if (!ctx) return Response.json({ error: "Your AI is included from the Growth plan once your bot is live." }, { status: 403 });
   return Response.json(
-    { mode: ctx.mode, firstName: (session.name || "").split(" ")[0] },
+    { mode: ctx.mode, firstName: (session.name || "").split(" ")[0], conversationScope: `${ctx.workspaceId}.${ctx.userId}` },
     { headers: { "cache-control": "no-store" } },
   );
 }

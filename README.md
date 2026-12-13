@@ -39,6 +39,44 @@ user's **workspace**, so data is isolated per tenant. Sign up creates a
 workspace + owner; without a database the app accepts a demo login
 (`demo@vox.ai` / `demo1234`).
 
+### Conversation and personalisation
+
+The dashboard assistant learns how each signed-in person likes to work and
+communicate. It applies requests such as “keep it brief” and “speak more
+slowly” immediately. Postgres and a working model let it update private notes
+in the background. Notes and journal entries are scoped to the user and
+workspace. Support visits and bot orientation do not update personal notes.
+A shared strategy thread uses only the current person's messages for style.
+
+All customer bots use the same conversational behaviour at runtime, including
+bots built before the update. Their configured voice, brand, language,
+escalation rules and business knowledge still govern replies.
+
+- The customer-facing model receives fixed style hints for length, tone and
+  step-by-step delivery. Direct requests override patterns. Inferring length
+  takes at least four substantive turns. A request to slow down or speed up
+  also changes synthesis speed on supported voices.
+- Website and messaging bots use the current thread's recent history.
+  Returning phone callers with a complete international number can also
+  influence style through up to 40 of their inbound turns from the preceding
+  90 days, scoped to that workspace and agent. A shared phone can therefore
+  share style preferences. Earlier calls contribute no names or other facts.
+  Unidentified callers and previews use the current conversation only.
+- The dashboard's private notes never become customer bot instructions.
+  No model retraining or additional customer profile table is required.
+
+Twilio Media Streams keeps receiving speech while a request runs. Short
+acknowledgements let playback resume. A correction supersedes stale audio.
+Stopping playback cannot undo work already sent to the business systems.
+The browser preview and meeting room use browser speech recognition for
+cut-ins where available. The older Twilio Gather fallback remains turn-based.
+
+Deploy the web app and Python service together. The optional
+`VOX_BOT_DEEP_MODEL` selects a model for comparison and decision questions
+using the same provider. The dashboard separately supports
+`VOX_ASSISTANT_MODEL` and `VOX_ASSISTANT_DEEP_MODEL`. Run `npm run bot:setup`
+once and `npm test` for the offline conversation and simulated phone tests.
+
 ### The functional core
 
 Everything below works locally with **zero configuration** (demo mode) and
@@ -58,8 +96,7 @@ Shona language stable, supports interruption, and streams the assigned
 ElevenLabs voice back. The older `<Gather>` loop remains as a safe fallback.
 
 Point a Twilio number's Voice webhook at `/api/voice/incoming` and call it. It
-shares `buildSystemPrompt` and the knowledge base with the chat agent, so both
-channels behave identically. The dialed number is looked up in `phone_numbers`
+shares the Python reply engine and approved knowledge with the chat agent. The dialed number is looked up in `phone_numbers`
 (`src/lib/repository.ts`'s `getRoutingForNumber`) to resolve the right
 workspace + agent, so each business's own number reaches its own agent,
 knowledge base, calendar, and invoices — not a shared demo workspace.

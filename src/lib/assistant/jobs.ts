@@ -60,12 +60,13 @@ export async function startJob(
 }
 
 /** Jobs still running, and finished ones the person hasn't been told about. */
-export async function jobsFor(userId: string): Promise<{ running: AssistantJob[]; finished: AssistantJob[] }> {
+type JobOwner = Pick<AssistantContext, "userId" | "workspaceId">;
+export async function jobsFor(owner: JobOwner): Promise<{ running: AssistantJob[]; finished: AssistantJob[] }> {
   if (!isDbEnabled || !sql) return { running: [], finished: [] };
   try {
     const rows = await sql<Row[]>`
       select * from assistant_jobs
-      where user_id = ${userId}
+      where user_id = ${owner.userId} and workspace_id = ${owner.workspaceId}
         and (status = 'running' and created_at > now() - interval '1 hour'
           or status <> 'running' and announced_at is null and finished_at > now() - interval '3 days')
       order by created_at desc limit 20`;
@@ -76,17 +77,17 @@ export async function jobsFor(userId: string): Promise<{ running: AssistantJob[]
   }
 }
 
-export async function markAnnounced(userId: string, ids: string[]) {
+export async function markAnnounced(owner: JobOwner, ids: string[]) {
   if (!isDbEnabled || !sql || !ids.length) return;
-  await sql`update assistant_jobs set announced_at = now() where user_id = ${userId} and id = any(${ids})`;
+  await sql`update assistant_jobs set announced_at = now() where user_id = ${owner.userId} and workspace_id = ${owner.workspaceId} and id = any(${ids})`;
 }
 
 /** For the AI's own picture of what it has on the go. */
-export async function recentJobs(userId: string, limit = 8): Promise<AssistantJob[]> {
+export async function recentJobs(owner: JobOwner, limit = 8): Promise<AssistantJob[]> {
   if (!isDbEnabled || !sql) return [];
   try {
     const rows = await sql<Row[]>`
-      select * from assistant_jobs where user_id = ${userId}
+      select * from assistant_jobs where user_id = ${owner.userId} and workspace_id = ${owner.workspaceId}
       order by created_at desc limit ${limit}`;
     return rows.map(toJob);
   } catch {

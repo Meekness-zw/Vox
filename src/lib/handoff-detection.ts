@@ -66,7 +66,9 @@ export function hasConfirmedHumanHandoff(messages: SimpleMessage[]): boolean {
   const previousAssistant = [...messages.slice(0, latestUserIndex)]
     .reverse()
     .find((message) => message.role === "assistant");
-  return Boolean(previousAssistant && isHumanHandoffOffer(previousAssistant.content));
+  // A generated transfer offer may have been cut off or never played at all.
+  return Boolean(previousAssistant && !/^\[(?:Interrupted|Not spoken)\]/i.test(previousAssistant.content) &&
+    isHumanHandoffOffer(previousAssistant.content));
 }
 
 export function isLikelyShona(languageHint: string) {

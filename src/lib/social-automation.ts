@@ -305,11 +305,11 @@ export async function runDueSocialPosts(batchSize = 10) {
 
 export async function listStrategistMessages(workspaceId: string, limit = 60) {
   if (!sql) return [];
-  const rows = await sql`select id,role,content,sources,created_at from (
-    select id,role,content,sources,created_at from strategist_messages
+  const rows = await sql`select id,user_id,role,content,sources,created_at from (
+    select id,user_id,role,content,sources,created_at from strategist_messages
     where workspace_id=${workspaceId} order by created_at desc limit ${Math.min(100, Math.max(1, limit))}
   ) recent order by created_at`;
-  return rows.map((row) => ({ id: String(row.id), role: row.role as "user" | "assistant", content: String(row.content),
+  return rows.map((row) => ({ id: String(row.id), userId: row.user_id, role: row.role as "user" | "assistant", content: String(row.content),
     sources: Array.isArray(row.sources) ? row.sources as { title: string; url: string }[] : [] }));
 }
 

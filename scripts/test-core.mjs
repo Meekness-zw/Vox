@@ -59,6 +59,12 @@ assert.equal(hasConfirmedHumanHandoff([
   { role: "assistant", content: "Would you like to book Tuesday?" },
   { role: "user", content: "Yes please" },
 ]), false);
+for (const prefix of ["[Interrupted]", "[Not spoken]"]) {
+  assert.equal(hasConfirmedHumanHandoff([
+    { role: "assistant", content: `${prefix} Would you like me to connect you to a team member?` },
+    { role: "user", content: "Yes" },
+  ]), false);
+}
 assert.match(handoffAcknowledgement("Yes, please connect me", "whatsapp"), /^Thanks/);
 assert.match(handoffAcknowledgement("Hongu ndibatanidzei", "whatsapp"), /^Hongu/);
 assert.equal(hasConfirmedHumanHandoff([
