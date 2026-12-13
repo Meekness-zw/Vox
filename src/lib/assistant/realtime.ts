@@ -28,11 +28,14 @@ export class RealtimeDrop {
   private controller = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private lost?: ReturnType<typeof setTimeout>;
+  private thinking?: ReturnType<typeof setTimeout>;
   private closed = false;
   private muted = false;
   private active = "";
   private playing = "";
   private hearing = "";
+  private cutIn = "";
+  private decision?: ReturnType<typeof setTimeout>;
   private suppressed = false;
   private epoch = 0;
   private ignored = new Set<string>();
@@ -113,12 +116,31 @@ export class RealtimeDrop {
   mute(value: boolean) {
     this.muted = value;
     this.stream?.getAudioTracks().forEach(t => { t.enabled = !value; });
-    if (value) this.send({ type: "input_audio_buffer.clear" });
+    if (value) {
+      this.releaseCutIn(false);
+      this.send({ type: "input_audio_buffer.clear" });
+    }
+  }
+
+  private autoRespond(enabled: boolean) {
+    this.send({ type: "session.update", session: { type: "realtime", audio: { input: {
+      turn_detection: { type: "semantic_vad", eagerness: "auto", interrupt_response: true, create_response: enabled },
+    } } } });
+  }
+
+  private releaseCutIn(answer: boolean) {
+    clearTimeout(this.decision);
+    if (!this.cutIn) return;
+    this.cutIn = "";
+    this.autoRespond(true);
+    if (answer && !this.active && !this.suppressed && !this.muted) this.send({ type: "response.create" });
   }
 
   /** Voice activity already cancels and truncates audio on WebRTC. A tap or
    * a completed stop command also needs to cancel any newly started reply. */
   interrupt(manual = true) {
+    clearTimeout(this.thinking);
+    if (manual) this.releaseCutIn(false);
     this.epoch++;
     this.suppressed = manual;
     if (this.speaker) this.speaker.muted = true;
@@ -139,23 +161,53 @@ export class RealtimeDrop {
     switch (event.type) {
       case "input_audio_buffer.speech_started":
         this.hearing = event.item_id ?? "";
+        // Gate only overlapping speech. Ordinary questions can still start
+        // a response before the separate transcription finishes.
+        if (this.hearing && (this.active || this.playing || this.cutIn)) {
+          clearTimeout(this.decision);
+          if (!this.cutIn) this.autoRespond(false);
+          this.cutIn = this.hearing;
+        }
         this.interrupt(false);
         // Reserve its position even if transcription arrives after the answer.
         this.hooks.turn("you", "", this.hearing);
         break;
+      case "input_audio_buffer.speech_stopped":
+        if (event.item_id === this.cutIn) {
+          this.decision = setTimeout(() => this.releaseCutIn(true), 1250);
+        }
+        break;
+      case "conversation.item.input_audio_transcription.failed":
+        if (event.item_id === this.cutIn) this.releaseCutIn(true);
+        break;
       case "conversation.item.input_audio_transcription.completed": {
         const text = event.transcript?.trim();
-        if (!text || !event.item_id) return;
+        if (!event.item_id) return;
+        if (!text) {
+          if (event.item_id === this.cutIn) this.releaseCutIn(false);
+          return;
+        }
         this.hooks.turn("you", text, event.item_id);
-        if (event.item_id === this.hearing && quickInterjection(text) === "stop") this.interrupt();
+        if (event.item_id === this.hearing && quickInterjection(text) === "stop") {
+          if (this.cutIn && !this.active && !this.playing) {
+            this.releaseCutIn(false);
+            this.suppressed = true;
+          } else this.interrupt();
+        } else if (event.item_id === this.cutIn) this.releaseCutIn(true);
         break;
       }
       case "response.created":
         this.active = id;
         if (this.suppressed) { this.interrupt(); break; }
-        this.hooks.state("thinking");
+        // The provider can start a speculative reply before "stop" has a
+        // transcript. Delay only the spinner, never the incoming audio.
+        clearTimeout(this.thinking);
+        this.thinking = setTimeout(() => {
+          if (this.active === id && !this.playing && !this.suppressed) this.hooks.state("thinking");
+        }, 550);
         break;
       case "output_audio_buffer.started":
+        clearTimeout(this.thinking);
         if (this.suppressed) break;
         this.playing = id;
         if (this.speaker) this.speaker.muted = false;
@@ -171,6 +223,7 @@ export class RealtimeDrop {
         break;
       case "response.done": {
         if (this.active !== id) break;
+        clearTimeout(this.thinking);
         this.active = "";
         if (event.response?.status === "failed") return this.fail();
         const tools = event.response?.output?.filter(t => t.type === "function_call") ?? [];
@@ -217,6 +270,8 @@ export class RealtimeDrop {
     this.ready = false;
     clearTimeout(this.timer);
     clearTimeout(this.lost);
+    clearTimeout(this.thinking);
+    clearTimeout(this.decision);
     this.controller.abort();
     this.stream?.getTracks().forEach(t => t.stop());
     this.channel?.close();

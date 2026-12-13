@@ -119,10 +119,11 @@ assert.equal(utterances.length, 2);
 const { RealtimeDrop } = await import("../src/lib/assistant/realtime.ts");
 const sent = [];
 const transcript = [];
+const states = [];
 let resolveWork;
 const slowWork = new Promise(resolve => { resolveWork = resolve; });
 const peer = new RealtimeDrop({
-  state() {}, ready() {}, cut() {}, fallback: assert.fail,
+  state: state => states.push(state), ready() {}, cut() {}, fallback: assert.fail,
   turn: (role, content, id) => transcript.push([role, content, id]),
   workspace: () => slowWork,
 });
@@ -134,8 +135,12 @@ peer.receive({ type: "input_audio_buffer.speech_started", item_id: "stop" });
 peer.receive({ type: "response.output_audio_transcript.done", response_id: "first", transcript: "stale" });
 create("next");
 peer.receive({ type: "conversation.item.input_audio_transcription.completed", item_id: "stop", transcript: "Wait!" });
-assert.deepEqual(sent.map(event => event.type), ["response.cancel", "output_audio_buffer.clear"]);
+assert.deepEqual(sent.map(event => event.type), ["session.update", "session.update", "response.cancel", "output_audio_buffer.clear"]);
+assert.equal(sent[0].session.audio.input.turn_detection.create_response, false);
+assert.equal(sent[1].session.audio.input.turn_detection.create_response, true);
 assert.deepEqual(transcript, [["you", "", "stop"], ["you", "Wait!", "stop"]]);
+assert.equal(states.includes("thinking"), false);
+assert.equal(states.at(-1), "listening");
 peer.receive({ type: "input_audio_buffer.speech_started", item_id: "new" });
 create("work");
 peer.receive({ type: "response.done", response: { id: "work", status: "completed", output: [
@@ -144,7 +149,7 @@ peer.receive({ type: "response.done", response: { id: "work", status: "completed
 peer.receive({ type: "input_audio_buffer.speech_started", item_id: "correction" });
 resolveWork("old timetable");
 await new Promise(resolve => setImmediate(resolve));
-assert.equal(sent.length, 2);
+assert.equal(sent.length, 4);
 create("current");
 peer.receive({ type: "response.done", response: { id: "current", status: "completed", output: [
   { type: "function_call", name: "ask_workspace", arguments: '{"request":"Check the timetable"}', call_id: "two" },
@@ -152,6 +157,17 @@ peer.receive({ type: "response.done", response: { id: "current", status: "comple
 await new Promise(resolve => setImmediate(resolve));
 assert.equal(sent.at(-2).item.call_id, "two");
 assert.equal(sent.at(-1).response.tool_choice, "none");
+sent.length = 0;
+create("talking");
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "stop2" });
+peer.receive({ type: "input_audio_buffer.speech_stopped", item_id: "stop2" });
+peer.receive({ type: "conversation.item.input_audio_transcription.completed", item_id: "stop2", transcript: "Please stop talking." });
+assert.deepEqual(sent.map(e => e.type), ["session.update", "session.update"]);
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "question" });
+create("responding");
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "correct" });
+peer.receive({ type: "conversation.item.input_audio_transcription.completed", item_id: "correct", transcript: "Actually, Thursday." });
+assert.deepEqual(sent.slice(-3).map(e => e.type), ["session.update", "session.update", "response.create"]);
 peer.close();
 
 // A stand-in SQL tag keeps these tests offline, including if an app .env exists.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Literal
 
@@ -75,6 +76,8 @@ async def negotiate(client: httpx.AsyncClient, offer: Offer) -> dict[str, str]:
         response.raise_for_status()
         if response.text.startswith("v=0"):
             return {"sdp": response.text}
-    except httpx.HTTPError:
-        pass
+    except httpx.HTTPStatusError as exc:
+        logging.warning("Realtime negotiation rejected (HTTP %d)", exc.response.status_code)
+    except httpx.HTTPError as exc:
+        logging.warning("Realtime negotiation unavailable (%s)", type(exc).__name__)
     raise HTTPException(502, "Realtime voice could not connect")
