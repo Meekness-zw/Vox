@@ -62,7 +62,7 @@ export async function POST(req: Request) {
       callSid, workspaceId, agentId: agent.id, caller: from, called: to,
       greeting: agent.greeting.slice(0, 400), language: agent.language.slice(0, 100),
       voiceId: resolveElevenLabsVoiceId(agent.voice),
-      expires, token,
+      expires, token, realtime: "1",
     });
   }
 

@@ -29,7 +29,7 @@ assert.equal(knowledgeQuery([person("Tell me about servicing a Toyota."), bot("S
 assert.equal(knowledgeQuery([...short, person("What are your hours?")]), "What are your hours?");
 
 for (const cue of ["Mm-hmm.", "go on", "yeah", "okay!", "Ehe"]) assert.equal(quickInterjection(cue), "resume");
-for (const cue of ["Wait!", "please stop", "Chimbomira"]) assert.equal(quickInterjection(cue), "stop");
+for (const cue of ["Wait!", "please stop", "Can you please stop talking?", "Could you wait a minute?", "Chimbomira"]) assert.equal(quickInterjection(cue), "stop");
 assert.equal(quickInterjection("No, I meant Thursday"), "correct");
 assert.notEqual(quickInterjection("Go on, but make it shorter"), "resume");
 assert.ok(turnDelay("I was thinking, um...") > turnDelay("What is the price?"));
@@ -113,6 +113,46 @@ commit("I meant");
 ears.stop();
 commit("no, wait");
 assert.equal(utterances.length, 2);
+
+// WebRTC event order is independent of the transcript. A cut-in must
+// silence late tool results even if they finish after a new turn starts.
+const { RealtimeDrop } = await import("../src/lib/assistant/realtime.ts");
+const sent = [];
+const transcript = [];
+let resolveWork;
+const slowWork = new Promise(resolve => { resolveWork = resolve; });
+const peer = new RealtimeDrop({
+  state() {}, ready() {}, cut() {}, fallback: assert.fail,
+  turn: (role, content, id) => transcript.push([role, content, id]),
+  workspace: () => slowWork,
+});
+peer.channel = { readyState: "open", send: raw => sent.push(JSON.parse(raw)), close() {} };
+const create = id => peer.receive({ type: "response.created", response: { id } });
+create("first");
+peer.receive({ type: "output_audio_buffer.started", response_id: "first" });
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "stop" });
+peer.receive({ type: "response.output_audio_transcript.done", response_id: "first", transcript: "stale" });
+create("next");
+peer.receive({ type: "conversation.item.input_audio_transcription.completed", item_id: "stop", transcript: "Wait!" });
+assert.deepEqual(sent.map(event => event.type), ["response.cancel", "output_audio_buffer.clear"]);
+assert.deepEqual(transcript, [["you", "", "stop"], ["you", "Wait!", "stop"]]);
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "new" });
+create("work");
+peer.receive({ type: "response.done", response: { id: "work", status: "completed", output: [
+  { type: "function_call", name: "ask_workspace", arguments: '{"request":"Check the timetable"}', call_id: "one" },
+] } });
+peer.receive({ type: "input_audio_buffer.speech_started", item_id: "correction" });
+resolveWork("old timetable");
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(sent.length, 2);
+create("current");
+peer.receive({ type: "response.done", response: { id: "current", status: "completed", output: [
+  { type: "function_call", name: "ask_workspace", arguments: '{"request":"Check the timetable"}', call_id: "two" },
+] } });
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(sent.at(-2).item.call_id, "two");
+assert.equal(sent.at(-1).response.tool_choice, "none");
+peer.close();
 
 // A stand-in SQL tag keeps these tests offline, including if an app .env exists.
 process.env.DATABASE_URL = "postgres://unused.invalid/test";

@@ -39,6 +39,38 @@ user's **workspace**, so data is isolated per tenant. Sign up creates a
 workspace + owner; without a database the app accepts a demo login
 (`demo@vox.ai` / `demo1234`).
 
+### Native voice
+
+The signed-in dashboard drop and authenticated embedded drop use WebRTC to
+OpenAI Realtime. The microphone starts when a person opens the drop. The
+status pill shows Connecting, Realtime or Backup voice. Tap the drop to
+interrupt even while it is thinking. Mute suspends audio input. End closes
+the microphone and connection. The chat transcript and voice preferences
+use the existing workspace-scoped assistant memory.
+
+The Realtime voice uses Marin or Cedar, selected from the configured voice
+gender or agent label. The original voice is kept for backup. Use the
+on-screen Confirm or Cancel buttons when Realtime proposes a dashboard
+change. Only the existing authenticated dashboard routes can execute that
+change. An interruption cannot undo an action already submitted.
+
+On Railway configure `OPENAI_API_KEY`, `VOX_BOT_SERVICE_TOKEN` and
+`VOX_APP_URL`. Use the same service token on Vercel and point
+`VOX_BOT_SERVICE_URL` to Railway. The default `VOX_REALTIME_MODEL` is
+`gpt-realtime`. Audio sessions use the OpenAI account's Realtime quota and
+billing. Set `VOX_REALTIME_DROP=off` or `VOX_REALTIME_CALLS=off` on Railway
+to restore the earlier pipeline for that surface. Phone calls over Twilio
+Media Streams pass native 8 kHz mu-law. Each caller turn checks inbox
+automation and human handoff before the model speaks. Business-specific
+requests use the existing knowledge and action routes. If the connection
+fails, Vox switches to the backup voice. The public demo, orientation,
+strategy room and Gather fallback keep their dedicated pipelines.
+
+Run `npm run test:deployments` with both public origins configured. This
+checks the deployed releases and configuration without creating a paid
+session. Verify the Realtime indicator and interrupt a test reply after
+each rollout. A configured key alone cannot establish available quota.
+
 ### Conversation and personalisation
 
 The dashboard assistant learns how each signed-in person likes to work and
@@ -49,7 +81,7 @@ workspace. Support visits and bot orientation do not update personal notes.
 A shared strategy thread uses only the current person's messages for style.
 
 All customer bots use the same conversational behaviour at runtime, including
-bots built before the update. Their configured voice, brand, language,
+bots built before the update. Their configured personality, brand, language,
 escalation rules and business knowledge still govern replies.
 
 - The customer-facing model receives fixed style hints for length, tone and

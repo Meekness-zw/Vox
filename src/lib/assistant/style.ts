@@ -156,7 +156,11 @@ const REFLECTOR = [
  * a journal entry, so every conversation teaches the next one.
  */
 export async function reflectOnConversation(ctx: AssistantContext, messages: AssistantTurnMessage[]) {
-  if (ctx.supporting || !isDbEnabled || !sql || messages.filter((m) => m.role === "user").length < 2) return;
+  if (ctx.supporting || !isDbEnabled || !sql) return;
+  if (messages.filter((m) => m.role === "user").length < 2) {
+    if (shouldLearn(messages)) await learnStyle(ctx, messages);
+    return;
+  }
   const [previous] = await getJournal(ctx, 1);
   const transcript = messages
     .slice(-30)

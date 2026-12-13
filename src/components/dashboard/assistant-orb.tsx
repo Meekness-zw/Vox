@@ -10,6 +10,7 @@ import { isUserSpeech, quickInterjection, taskReply, turnDelay } from "@/lib/voi
 import { explicitStyle, speechSpeed, type ConversationStyle } from "@/lib/conversation-style";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
+import { RealtimeDrop } from "@/lib/assistant/realtime";
 import { Ears, type Heard } from "@/lib/assistant/ears";
 import { playThroughCallAudio } from "@/lib/assistant/echo-route";
 import type { UiAction } from "@/lib/assistant/ui-tools";
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils";
 /** A file the AI handed over in the conversation: open it, download it, or both. */
 type FileLink = { title: string; href: string; preview: boolean };
 type Turn = {
-  id: number; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[]; files?: FileLink[];
+  id: number; nativeId?: string; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[]; files?: FileLink[];
   /** For the AI only: what was going on when they said it (e.g. they talked over it). */
   note?: string;
 };
@@ -141,7 +142,7 @@ function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
 }
 
 /** Words the transcriber wasn't sure of go to the AI too, so it can ask rather than guess. */
-const historyOf = (turns: Turn[]) =>
+const historyOf = (turns: Turn[]): { role: "user" | "assistant"; content: string }[] =>
   turns.filter((t) => t.text.trim()).map((t) => ({
     role: t.role === "you" ? "user" : "assistant",
     content: [t.note, t.text, t.unclear?.length ? `[heard unclearly: ${t.unclear.join(", ")}]` : ""].filter(Boolean).join(" "),
@@ -211,7 +212,9 @@ export function AssistantOrb({
   const browserListens = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
   /** Live transcription (ElevenLabs) is running: always listening, in any browser. */
   const [earsOk, setEarsOk] = useState(false);
-  const handsFree = browserListens || earsOk;
+  const native = useRef<RealtimeDrop | null>(null);
+  const [voicePath, setVoicePath] = useState<"Connecting" | "Realtime" | "Backup voice" | "">("");
+  const handsFree = browserListens || earsOk || Boolean(voicePath && voicePath !== "Backup voice");
   const router = useRouter();
   const [open, setOpen] = useState(false);
   /** The written transcript only shows when they ask for it. */
@@ -383,6 +386,7 @@ export function AssistantOrb({
    * is talking, and if the person starts speaking the AI stops and listens.
    */
   const listen = useCallback((mode: "turn" | "barge" = "turn") => {
+    if (native.current) return;
     if (earsLive.current) {
       // The microphone is always open; this just says whose turn it is.
       if (mode === "turn") {
@@ -875,6 +879,7 @@ export function AssistantOrb({
 
   /** Say something complete (a greeting, a short reply) in the live voice. */
   const speak = useCallback((text: string) => {
+    if (native.current?.ready) { native.current.say(text); return; }
     const gen = generation.current;
     if (!voiceRef.current) { setStatus("idle"); return; }
     const clips = () => { enqueueSpeech(gen, text); finishSpeech(gen); };
@@ -903,6 +908,7 @@ export function AssistantOrb({
 
   /** Fetch a voice token ahead of time (on hover), so the greeting is instant. */
   function prefetchVoice() {
+    if (!stage) return;
     if (liveAvailable.current && !voiceSession.current) {
       voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
     }
@@ -967,7 +973,9 @@ export function AssistantOrb({
     }
   }, [stage]);
 
-  const call = useCallback(async (payload: Record<string, unknown>) => {
+  const call = useCallback(async (payload: Record<string, unknown>, delegated = false) => {
+    const peer = native.current?.ready ? native.current : null;
+    if (peer && !delegated) peer.interrupt();
     const gen = generation.current;
     setStatus("thinking");
     setActivity("");
@@ -1005,7 +1013,7 @@ export function AssistantOrb({
     };
 
     // The voice: live ElevenLabs if available, else clips, else nothing.
-    let voiceMode: "wait" | "live" | "clips" | "none" = voiceRef.current ? "wait" : "none";
+    let voiceMode: "wait" | "live" | "clips" | "none" = !peer && voiceRef.current ? "wait" : "none";
     const toClips = () => {
       if (gen !== generation.current) return;
       voiceMode = "clips";
@@ -1074,7 +1082,7 @@ export function AssistantOrb({
           text += event.delta;
           aiSaying.current = text;
           setActivity("");
-          updateTurn(id, { text });
+          if (!delegated) updateTurn(id, { text });
           voiceWrite(event.delta);
         } else if (event.type === "status" && event.label) {
           voiceFlush();
@@ -1104,8 +1112,17 @@ export function AssistantOrb({
       setActivity("");
       if (failure && !text) throw new Error(failure);
       if (failure) setError(failure);
-      voiceEnd();
       void checkJobs();
+      if (peer) {
+        if (delegated) {
+          const proposal = pendingRef.current?.summary;
+          return proposal ? "Awaiting on-screen approval. Read this proposal exactly and ask them to tap Confirm or Cancel: " + proposal : text;
+        }
+        if (text) peer.say(text);
+        else setStatus("listening");
+        return;
+      }
+      voiceEnd();
     } catch (caught) {
       if (gen !== generation.current) return;
       setActivity("");
@@ -1116,7 +1133,7 @@ export function AssistantOrb({
         setTurns(turnsRef.current);
       }
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
-      setStatus("idle");
+      setStatus(peer ? "listening" : "idle");
     }
   }, [checkJobs, embedded, enqueueSpeech, finishSpeech, listen, stage, takeVoiceSession]);
 
@@ -1132,6 +1149,7 @@ export function AssistantOrb({
   }, [call, stopVoices]);
 
   const cancelTask = useCallback(() => {
+    native.current?.interrupt();
     generation.current += 1;
     stopVoices();
     setPending(null);
@@ -1144,6 +1162,13 @@ export function AssistantOrb({
   const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
     if (!clean) return;
+    if (quickInterjection(clean) === "stop" && !pendingRef.current) {
+      queued.current = null;
+      mergeNext.current = false;
+      if (native.current) native.current.interrupt();
+      else { generation.current++; stopVoices(); setActivity(""); listenRef.current(); }
+      return;
+    }
     pace.current = explicitStyle(clean).pace ?? pace.current;
     if (orientationOfferPending.current && orientationOffer) {
       const wantsOrientation = /^(?:(?:yes|yeah|sure|okay|ok)[, ]+)?(?:let'?s (?:do|start)|start) (?:the )?orientation[.! ]*$|^(yes|yeah|sure|okay|ok)[.! ]*$/i.test(clean);
@@ -1300,7 +1325,7 @@ export function AssistantOrb({
 
   // If news arrives mid-conversation, say it at the next quiet moment.
   announceRef.current = () => {
-    if (!open || !newsRef.current.length) return;
+    if (!open || !newsRef.current.length || native.current) return;
     if (statusRef.current !== "listening" || interim) {
       setTimeout(() => announceRef.current(), 3_000);
       return;
@@ -1335,19 +1360,109 @@ export function AssistantOrb({
     }).catch(() => undefined);
   }
 
+  function disconnectNative() {
+    native.current?.close();
+    native.current = null;
+    setVoicePath("");
+  }
+
+  function startVoice(again: boolean, quietStart = false) {
+    function backup(connected: boolean) {
+      setActivity("");
+      setVoicePath(stage ? "" : "Backup voice");
+      ensureAudio();
+      startEars();
+      ears.current?.setPaused(mutedRef.current || !voiceRef.current);
+      if (connected || quietStart) listenRef.current();
+      else greet(again);
+    }
+    if (!voiceRef.current) { greet(again); return; }
+    // Orientation uses its dedicated questionnaire and the selected bot voice.
+    if (stage || typeof RTCPeerConnection === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      backup(false);
+      return;
+    }
+    const opening = quietStart ? "" : again ? pick(BACK) : greeting(firstName) + (orientationOffer
+      ? ` ${orientationOffer.botName} is ready for orientation. Would you like to start now?` : "");
+    orientationOfferPending.current = Boolean(!again && orientationOffer);
+    let connected = false;
+    const peer = new RealtimeDrop({
+      ready: () => {
+        connected = true;
+        setVoicePath("Realtime");
+        setError("");
+      },
+      fallback: () => {
+        if (native.current !== peer) return;
+        native.current = null;
+        cutInRef.current();
+        backup(connected);
+      },
+      state: s => {
+        if (s === "listening" && ending.current) { ending.current = false; closeRef.current(); return; }
+        setStatus(s === "listening" && mutedRef.current ? "idle" : s);
+      },
+      cut: () => {
+        generation.current++;
+        abort.current?.abort();
+        abort.current = null;
+        setActivity("");
+        setInterim("");
+        setError("");
+      },
+      turn: (role, text, nativeId) => {
+        const turns = turnsRef.current;
+        const existing = turns.find(t => t.nativeId === nativeId);
+        const last = turns.at(-1);
+        if (existing) updateTurn(existing.id, { text });
+        else if (role === "ai" && last?.role === "ai" && !last.nativeId && (!last.text || last.text === text)) {
+          updateTurn(last.id, { text, nativeId });
+        } else addTurn({ role, text, nativeId });
+        if (role !== "you" || !text) return;
+        if (signOff(assistantName).test(text.trim())) { closeRef.current(); return; }
+        if (orientationOfferPending.current && orientationOffer) {
+          orientationOfferPending.current = false;
+          if (/^(?:yes|sure|okay|let's start|start orientation)[.! ]*$/i.test(text)) {
+            closeRef.current();
+            router.push(orientationOffer.href);
+            return;
+          }
+        }
+        // The spoken model has no confirmation token. A correction or
+        // cancellation also retires a pending on-screen proposal.
+        if (pendingRef.current) {
+          const decision = taskReply(text, Boolean(pendingRef.current.destructive), false);
+          if (decision === "cancel" || decision === "revise") {
+            pendingRef.current = null;
+            setPending(null);
+          }
+        }
+      },
+      workspace: async request => {
+        const messages = historyOf(turnsRef.current).slice(-38);
+        if (messages.at(-1)?.role === "user") {
+          messages[messages.length - 1].content += "\n[Context for the dashboard: " + request + "]";
+        } else messages.push({ role: "user", content: request });
+        return await call({ messages }, true) || "Result unavailable. Never assume success.";
+      },
+    });
+    native.current = peer;
+    setVoicePath("Connecting");
+    setStatus("listening");
+    peer.mute(mutedRef.current);
+    void peer.start(historyOf(turnsRef.current), opening);
+  }
+
   function openOrb() {
     setOpen(true);
-    ensureAudio();
-    startEars();
-    ears.current?.setPaused(mutedRef.current || !voiceRef.current);
-    greet(turnsRef.current.length > 0);
+    startVoice(turnsRef.current.length > 0);
   }
 
   /** The conversation is over: let the AI learn from all of it. */
   function reflect() {
     if (stage) return;
     const said = turnsRef.current.filter((t) => t.role === "you").length;
-    if (said - reflectedAt.current < 2) return;
+    if (said <= reflectedAt.current || (said < 2 && !native.current)) return;
     reflectedAt.current = said;
     // Kept under the 64 KB a closing page may still send.
     const messages = historyOf(turnsRef.current).slice(-30).map((m) => ({ ...m, content: m.content.slice(0, 1200) }));
@@ -1365,6 +1480,7 @@ export function AssistantOrb({
     stopVoices();
     stopEars();
     reflect();
+    disconnectNative();
     queued.current = null;
     judging.current = null;
     checking.current = null;
@@ -1387,7 +1503,8 @@ export function AssistantOrb({
     setPending(null);
     pendingRef.current = null;
     setError("");
-    greet(false);
+    if (native.current) { disconnectNative(); startVoice(false); }
+    else greet(false);
   }
 
   function toggleVoice() {
@@ -1395,8 +1512,8 @@ export function AssistantOrb({
     setVoiceOn(next);
     voiceRef.current = next;
     ears.current?.setPaused(!next || mutedRef.current);
-    if (!next) { generation.current += 1; stopVoices(); setStatus("idle"); }
-    else listen();
+    if (!next) { generation.current += 1; disconnectNative(); stopVoices(); stopEars(); setStatus("idle"); }
+    else startVoice(true, true);
   }
 
   function interrupt() {
@@ -1406,7 +1523,12 @@ export function AssistantOrb({
   }
 
   function dropPressed() {
-    if (status === "speaking") return interrupt();
+    if (native.current) {
+      if (mutedRef.current) { setMuted(false); mutedRef.current = false; native.current.mute(false); }
+      if (native.current.ready) native.current.interrupt();
+      return;
+    }
+    if (status === "speaking" || status === "thinking") return interrupt();
     if (status === "recording" || (!handsFree && status === "idle")) return void micPressed();
     if (handsFree && (muted || !voiceOn)) {
       setMuted(false); mutedRef.current = false; ears.current?.setPaused(false);
@@ -1422,6 +1544,11 @@ export function AssistantOrb({
       const next = !muted;
       setMuted(next);
       mutedRef.current = next;
+      if (native.current) {
+        native.current.mute(next);
+        if (statusRef.current === "listening" || statusRef.current === "idle") setStatus(next ? "idle" : "listening");
+        return;
+      }
       ears.current?.setPaused(next);
       if (next) {
         judging.current = null;
@@ -1481,6 +1608,7 @@ export function AssistantOrb({
   useEffect(() => () => {
     generation.current += 1;
     stopVoices();
+    native.current?.close();
     ears.current?.stop();
     if (typeof callAudio.current === "function") callAudio.current();
     reflectRef.current();
@@ -1552,8 +1680,7 @@ export function AssistantOrb({
           onClick={open ? dropPressed : openOrb}
           onPointerEnter={prefetchVoice}
           onFocus={prefetchVoice}
-          disabled={status === "thinking"}
-          aria-label={!open ? `Start the meeting with ${stage.botName}` : status === "speaking" ? "Interrupt" : "Talk"}
+          aria-label={!open ? `Start the meeting with ${stage.botName}` : status === "speaking" || status === "thinking" ? "Interrupt" : "Talk"}
           className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
           style={{ width: size + 24, height: size + 24, ...glow }}
         >
@@ -1676,7 +1803,7 @@ export function AssistantOrb({
           )}
           {pending && (
             <div className="glass flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-ink shadow-xl">
-              <span className="text-xs text-ink/70">{pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
+              <span className="text-xs text-ink/70">{voicePath === "Realtime" ? pending.summary : pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
               <button type="button" onClick={confirmTask} className="inline-flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-xs font-semibold text-white hover:bg-ink/90">
                 <Check className="size-3.5" /> Confirm
               </button>
@@ -1695,6 +1822,7 @@ export function AssistantOrb({
                   error ? "text-danger" : "text-ink/65"
                 )}
               >
+                {voicePath && !error && <span>{voicePath} · </span>}
                 {error
                   ? error
                   : status === "thinking"
@@ -1727,8 +1855,7 @@ export function AssistantOrb({
             <button
               type="button"
               onClick={dropPressed}
-              disabled={status === "thinking"}
-              aria-label={status === "speaking" ? "Interrupt" : "Talk"}
+              aria-label={status === "speaking" || status === "thinking" ? "Interrupt" : "Talk"}
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
@@ -1787,9 +1914,8 @@ export function AssistantOrb({
             <button
               type="button"
               onClick={dropPressed}
-              disabled={status === "thinking"}
-              aria-label={status === "speaking" ? "Interrupt" : "Talk"}
-              title={status === "speaking" ? "Tap to cut in" : "Tap to talk"}
+              aria-label={status === "speaking" || status === "thinking" ? "Interrupt" : "Talk"}
+              title={status === "speaking" || status === "thinking" ? "Tap to cut in" : "Tap to talk"}
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: 132, height: 132, ...glow }}
             >
@@ -1807,6 +1933,7 @@ export function AssistantOrb({
               />
             </button>
             <p className="mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">
+              {voicePath && <span>{voicePath} · </span>}
               {status === "thinking"
                 ? <span className="inline-flex items-center gap-2"><Loader2 className="size-3 animate-spin" /> {activity || "Thinking"}</span>
                 : status === "idle" && voiceOn && handsFree && muted ? "Muted · tap the mic to talk"

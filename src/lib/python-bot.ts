@@ -521,3 +521,15 @@ export async function requestVoiceList(): Promise<VoiceOption[] | null> {
     return null;
   }
 }
+
+export async function requestRealtimeAnswer(input: {
+  sdp: string; instructions: string; voice: string; speed: number;
+}, signal: AbortSignal) {
+  const response = await fetch(`${baseUrl()}/v1/voice/realtime`, {
+    method: "POST", headers: headers(), body: JSON.stringify(input), cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8500)]),
+  });
+  if (!response.ok) return null;
+  const { sdp } = await response.json();
+  return typeof sdp === "string" && sdp.startsWith("v=0") ? sdp : null;
+}

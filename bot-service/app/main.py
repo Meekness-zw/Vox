@@ -12,6 +12,7 @@ import logging
 import time
 import wave
 from .phone import Playback, Utterance, interruption, unfinished
+from . import realtime, realtime_phone
 from typing import Any, AsyncIterator, Literal, Optional
 import json
 
@@ -142,7 +143,7 @@ class BriefExtractionResponse(BaseModel):
     model: str
 
 
-app = FastAPI(title="Vox Bot Engine", version="1.1.0")
+app = FastAPI(title="Vox Bot Engine", version="1.2.0")
 logger = logging.getLogger("vox.bot")
 
 # Large enough for a client to upload a scanned profile or a phone photo of a
@@ -477,7 +478,11 @@ async def health() -> dict[str, object]:
         "status": "ok",
         "service": "vox-python-bot-engine",
         "version": app.version,
-        "voice_pipeline": "bilingual-v2",
+        "voice_pipeline": "realtime-v1" if realtime.enabled(True) else "bilingual-v2",
+        "release": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or "local")[:12],
+        "realtime_drop": realtime.enabled(),
+        "realtime_calls": realtime.enabled(True),
+        "realtime_model": realtime.model(),
         "model_connected": bool(gateway_key or openai_key),
         "model_provider": model_provider,
         "model": model,
@@ -698,18 +703,24 @@ async def twilio_media(websocket: WebSocket) -> None:
             if not stream_token_valid(params):
                 await websocket.close(code=1008)
                 return
-            await run_call(websocket, start["streamSid"], params)
+            call = realtime_phone.PhoneSession(websocket, start["streamSid"], params, http_client)
+            if not await realtime_phone.run_if_available(call):
+                await run_call(websocket, start["streamSid"], params, call)
             return
     except (WebSocketDisconnect, KeyError, ValueError):
         return
 
 
-async def run_call(websocket: WebSocket, sid: str, params: dict[str, str]) -> None:
+async def run_call(websocket: WebSocket, sid: str, params: dict[str, str],
+                   previous: Optional[realtime_phone.PhoneSession] = None) -> None:
     started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     language = initial_language_mode(params.get("language", ""))
     voice = params.get("voiceId", "")
     greeting = params.get("greeting", "Hello! How can I help you today?")
-    messages = [{"role": "assistant", "content": greeting}]
+    messages = previous.messages[-40:] if previous else [{"role": "assistant", "content": greeting}]
+    if previous and previous.greeted:
+        greeting = "Sorry, the connection changed. Could you repeat the last part?"
+        started_at = previous.started
     playback = Playback(websocket, sid)
     vad = Utterance()
     audio: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue(maxsize=8)
@@ -761,7 +772,7 @@ async def run_call(websocket: WebSocket, sid: str, params: dict[str, str]) -> No
         # Serialize requests that may perform real work. A correction can arrive
         # during any await. Retain the outcome for context, suppress stale audio.
         nonlocal thinking
-        turn = 0
+        turn = previous.turn if previous else 0
         while True:
             await changed.wait()
             await quiet.wait()
@@ -1138,6 +1149,12 @@ async def voice_token(
         raise HTTPException(status_code=502, detail="Voice provider returned no token")
     voice_id, model = assistant_voice("admin" if mode == "admin" else "client")
     return VoiceTokenResponse(token=token, voiceId=voice_id, model=model)
+
+
+@app.post("/v1/voice/realtime")
+async def realtime_offer(req: realtime.Offer, authorization: Optional[str] = Header(default=None)) -> dict[str, str]:
+    authorize(authorization)
+    return await realtime.negotiate(http_client, req)
 
 
 class ListenTokenResponse(BaseModel):

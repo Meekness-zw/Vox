@@ -1,5 +1,5 @@
 import { callerStyle } from "@/lib/voice/caller-style";
-import { knowledgeQuery, speechSpeed } from "@/lib/conversation-style";
+import { knowledgeQuery, speechSpeed, styleGuidance, type ConversationStyle } from "@/lib/conversation-style";
 import { timingSafeEqual } from "node:crypto";
 import { generateReply, type SimpleMessage } from "@/lib/agent-runtime";
 import { buildConversation } from "@/lib/conversation";
@@ -88,7 +88,18 @@ export async function POST(req: Request) {
   const languageMode = String(body.languageMode ?? "auto").toLowerCase();
   const caller = callSession.from;
   const called = String(body.called ?? "");
-  await ensureInboxConversation({
+  const phase = body.realtime;
+  if (phase === "setup") {
+    const style = await callerStyle(workspaceId, agentId, caller, conversationId, []);
+    return Response.json({
+      name: agent.name, personality: agent.personality, language: agent.language,
+      greeting: agent.greeting.slice(0, 400), escalation: agent.escalation,
+      voice: /^(Micheal|Michael|Leo|Sam)\b/i.test(agent.voice ?? "") ? "cedar" : "marin",
+      presentation: styleGuidance(style), speed: speechSpeed(style.pace),
+    });
+  }
+  const followUp = phase === "consult" || phase === "spoken";
+  if (!followUp) await ensureInboxConversation({
     id: conversationId,
     workspaceId,
     agentId,
@@ -103,7 +114,7 @@ export async function POST(req: Request) {
     ? body.turn : messages.filter((message) => message.role === "user").length;
   const latestUser = [...messages].reverse().find((message) => message.role === "user");
   if (!latestUser) return Response.json({ error: "No caller message" }, { status: 400 });
-  const inbound = await appendConversationMessage({
+  const inbound = followUp ? null : await appendConversationMessage({
     workspaceId,
     conversationId,
     authorType: "customer",
@@ -113,7 +124,7 @@ export async function POST(req: Request) {
     deliveryStatus: "delivered",
     idempotencyKey: `twilio:voice:${callSid}:caller:${userTurn}`,
   });
-  if (!inbound.created) {
+  if (inbound && !inbound.created) {
     return Response.json({ reply: "", duplicate: true, paused: true });
   }
 
@@ -123,7 +134,8 @@ export async function POST(req: Request) {
     return Response.json({ reply: "", paused: true });
   }
 
-  if (hasConfirmedHumanHandoff(messages)) {
+  if (followUp && state.stateVersion !== body.stateVersion) return Response.json({ paused: true });
+  if (!followUp && hasConfirmedHumanHandoff(messages)) {
     await requestHumanHandoff({
       workspaceId,
       conversationId,
@@ -190,22 +202,31 @@ export async function POST(req: Request) {
     return Response.json({ reply, transferring, inboxStatus: state.inboxStatus });
   }
 
+  if (phase === "heard") {
+    const style = await callerStyle(workspaceId, agentId, caller, conversationId, messages);
+    return Response.json({ stateVersion: state.stateVersion, speed: speechSpeed(style.pace), presentation: styleGuidance(style) });
+  }
+
+  const spoken = phase === "spoken" && typeof body.text === "string" ? body.text.trim().slice(0, 4000) : "";
+  if (phase === "spoken" && !spoken) return Response.json({ error: "No reply" }, { status: 400 });
   const [context, style] = await Promise.all([
-    retrieveContext(workspaceId, knowledgeQuery(messages)),
-    callerStyle(workspaceId, agentId, caller, conversationId, messages),
+    spoken ? null : retrieveContext(workspaceId, knowledgeQuery(messages)),
+    spoken ? {} as ConversationStyle : callerStyle(workspaceId, agentId, caller, conversationId, messages),
   ]);
   const callAgent = languageMode === "shona"
     ? { ...agent, language: "CALL_LANGUAGE: Shona. Reply only in natural Shona unless the caller explicitly asks to switch to English." }
     : languageMode === "english"
       ? { ...agent, language: "CALL_LANGUAGE: English. Reply only in English unless the caller explicitly asks to switch to Shona." }
       : agent;
-  const reply = await generateReply(callAgent, messages, context?.text, {
+  const reply = spoken || await generateReply(callAgent, messages, context?.text, {
     workspaceId,
     agentId,
     channel: "voice",
     conversationId,
     contactPhone: caller,
   }, style);
+  // Realtime speaks the result in its own voice. Only save the actual spoken transcript.
+  if (phase === "consult") return Response.json({ reply });
   const outgoing = await appendBotMessageIfAutomationActive({
     workspaceId,
     conversationId,
