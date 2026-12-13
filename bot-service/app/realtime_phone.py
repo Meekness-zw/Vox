@@ -212,6 +212,7 @@ class PhoneSession:
                 f"You are {info['name']}, a business phone assistant. {info['personality']}\n"
                 f"Languages: {info['language']}. Follow the caller's language, including English or Shona. "
                 f"Escalation: {info['escalation']}. {info['presentation']}\n"
+                f"{realtime.SOCIAL_VOICE}\n"
                 "Respond warmly and briefly. Accept corrections and let the caller interrupt. Check uncertain names, "
                 "dates and amounts. Use consult_business before answering ANY company question or doing work. "
                 "Only use approved facts returned by that tool. Never invent or assume a booking, price, handoff, "

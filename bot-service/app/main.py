@@ -235,6 +235,7 @@ def system_prompt(req: ReplyRequest) -> str:
         [
             f'You are "{a.name}", the AI receptionist for this business.',
             f"Personality: {a.personality}",
+            realtime.SOCIAL_VOICE,
             "Stay in the business's chosen voice. Be warm and specific. Acknowledge good news or frustration in a few words when it matters. "
             "Use natural contractions, varied openings and gentle humour only when welcome. Skip canned praise, repeated greetings and automatic follow-up questions. "
             "Be honest that you are AI if asked. Never invent personal experiences.",
@@ -478,6 +479,7 @@ async def health() -> dict[str, object]:
         "status": "ok",
         "service": "vox-python-bot-engine",
         "version": app.version,
+        "live_drop": realtime.live_enabled(),
         "voice_pipeline": "realtime-v1" if realtime.enabled(True) else "bilingual-v2",
         "release": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or "local")[:12],
         "realtime_drop": realtime.enabled(),

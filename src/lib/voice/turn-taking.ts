@@ -5,7 +5,7 @@ const normalized = (text: string) =>
 export function quickInterjection(text: string) {
   const words = normalized(text);
   if (/^(?:m+ ?h+m+|u+h+ hu+h+|yeah|yep|okay|ok|right|i see|ehe|zvakanaka|(?:sorry |no )?(?:go on|carry on|continue|keep going)|you were saying)$/.test(words)) return "resume";
-  if (/^(?:(?:can|could|would|will) you )?(?:please )?(?:stop(?: talking| speaking| for a (?:second|moment))?|pause|wait(?: a (?:second|minute|moment))?|hold on|hang on|one moment|that's enough|never ?mind|mira|chimbomira)(?: please| now)?$/.test(words)) return "stop";
+  if (/^(?:(?:wait|stop|pause|hold on) )*(?:(?:can|could|would|will) you )?(?:please )?(?:stop(?: talking| speaking| for a (?:second|moment))?|pause|wait(?: a (?:second|minute|moment))?|hold on|hang on|one moment|that's enough|never ?mind|mira|chimbomira)(?: please| now)?$/.test(words)) return "stop";
   if (/^(?:yeah |yes |okay |no |wait |sorry )?(?:but )?(?:i meant|i mean|actually|make that|change that to|correction|i said|kwete)\b/.test(words) ||
       /^(?:no|wait|hold on|stop|sorry)\s+\S/.test(words)) return "correct";
   return null;

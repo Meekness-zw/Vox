@@ -18,6 +18,8 @@ const health = await healthResponse.json();
 assert.equal(health.status, "ok");
 assert.equal(health.version, "1.2.0", "Railway is not running the audited Python release.");
 assert.equal(drop.headers.get("x-vox-voice"), "realtime-v1");
+assert.equal(drop.headers.get("x-vox-live"), "duplex-v1");
+assert.equal(health.live_drop, true);
 assert.equal(health.realtime_drop, true);
 assert.equal(health.realtime_calls, true);
 assert.equal(health.voice_pipeline, "realtime-v1");

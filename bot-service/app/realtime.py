@@ -11,6 +11,22 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 
+SOCIAL_VOICE = (
+    "Sound warm, curious and quick-witted within the business's chosen style. "
+    "Start with the substance. Skip stock acknowledgments like 'Understood' or 'Got it'. "
+    "If someone jokes, riff briefly on the specific punchline, with a smile in your voice. "
+    "Let good news brighten your tone. When it gets serious, slow down, leave the humour behind "
+    "and address the specific concern. Never read stage directions. Give people space to respond. "
+    "If a caller introduces someone, greet them by name and follow who is addressing whom. "
+    "Leave side conversations alone. A shared line never verifies identity or consent. "
+    "Resolve obvious slips from context and replace just the detail they correct."
+)
+
+
+def live_enabled() -> bool:
+    return enabled() and os.getenv("VOX_LIVE_DROP", "on").lower() not in {"off", "0", "false"}
+
+
 def enabled(phone: bool = False) -> bool:
     switch = "VOX_REALTIME_CALLS" if phone else "VOX_REALTIME_DROP"
     return bool(os.getenv("OPENAI_API_KEY", "").strip()) and os.getenv(switch, "on").lower() not in {"off", "0", "false"}
@@ -25,6 +41,25 @@ class Offer(BaseModel):
     instructions: str = Field(min_length=1, max_length=14000)
     voice: Literal["marin", "cedar"] = "marin"
     speed: float = Field(default=1, ge=0.8, le=1.2)
+    duplex: bool = False
+    demo: bool = False
+    opening: str = Field(default="", max_length=800)
+
+
+def live_session(offer: Offer) -> dict[str, Any]:
+    """The Live model owns turn-taking. The authenticated app owns all work."""
+    settings: dict[str, Any] = {
+        "model": "gpt-live-1.1",
+        "store": False,
+        "audio": {"output": {"voice": "meridian" if offer.voice == "cedar" else "gleam"}},
+        "instructions": offer.instructions,
+        "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
+    }
+    if offer.opening:
+        settings["input"] = [{"type": "message", "role": "developer", "content": [
+            {"type": "input_text", "text": offer.opening}
+        ]}]
+    return settings
 
 
 def session(instructions: str, voice: str, speed: float, phone: bool = False) -> dict[str, Any]:
@@ -65,11 +100,28 @@ async def negotiate(client: httpx.AsyncClient, offer: Offer) -> dict[str, str]:
         raise HTTPException(503, "Realtime voice unavailable")
     if not offer.sdp.startswith("v=0") or "m=audio" not in offer.sdp or "m=video" in offer.sdp:
         raise HTTPException(400, "An audio offer is required")
+    headers = {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"].strip()}
+    if offer.duplex and live_enabled():
+        try:
+            live = await client.post(
+                "https://api.openai.com/v1/live/sessions", headers=headers,
+                json={"session": live_session(offer), "transport": {"type": "webrtc", "sdp": offer.sdp}},
+                timeout=5.0,
+            )
+            live.raise_for_status()
+            answer = live.json()["transport"]["sdp"]
+            if isinstance(answer, str) and answer.startswith("v=0"):
+                return {"sdp": answer, "protocol": "live"}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            logging.warning("Live voice unavailable (%s). Trying Realtime.", type(exc).__name__)
     config = session(offer.instructions, offer.voice, offer.speed)
+    if offer.demo:
+        config["tools"] = []
+        config["audio"]["input"]["noise_reduction"] = {"type": "far_field"}
     try:
         response = await client.post(
             "https://api.openai.com/v1/realtime/calls",
-            headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"].strip()},
+            headers=headers,
             files={"sdp": (None, offer.sdp), "session": (None, json.dumps(config))},
             timeout=7.0,
         )

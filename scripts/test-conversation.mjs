@@ -49,7 +49,7 @@ assert.equal(taskReply("Yes, go ahead.", false, false), "confirm");
 // Load the same browser helpers the app uses without a bundler.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (["./turn-taking", "../voice/turn-taking", "./client-auth"].includes(specifier)) return next(specifier + ".ts", context);
+    if (["./turn-taking", "../voice/turn-taking", "./client-auth", "./live-conversation", "./voice-conversation"].includes(specifier)) return next(specifier + ".ts", context);
     if (specifier === "@/lib/conversation-style") return next("../src/lib/conversation-style.ts", { ...context, parentURL: import.meta.url });
     if (specifier === "@/lib/db") return next("../src/lib/db/index.ts", { ...context, parentURL: import.meta.url });
     if (specifier === "@/lib/python-bot") return next("../src/lib/python-bot.ts", { ...context, parentURL: import.meta.url });
@@ -216,5 +216,71 @@ try {
 } finally {
   globalThis.fetch = savedFetch;
 }
+const { Floor, LiveConversation } = await import("../src/lib/assistant/live-conversation.ts");
+const { aside, guestName, invitesGuest, voiceOpening } = await import("../src/lib/assistant/voice-conversation.ts");
+const intro = "Charlie, I'd like you to meet my client Maya. She runs a bakery.";
+for (const x of [intro, "This is my client, Tari", "Charlie, meet Rose.", "I have a client here with me."]) {
+  assert.equal(invitesGuest(x, "Charlie"), true, x);
+}
+for (const x of ["I meet my client tomorrow.", "Email my client.", "Meet my client next week", "This is my client's invoice"]) {
+  assert.equal(invitesGuest(x, "Charlie"), false, x);
+}
+assert.equal(guestName(intro), "Maya");
+assert.match(voiceOpening(true, intro, false), /Greet Maya by name/);
+assert.equal(aside("Maya, do you like this?", "Maya", "Charlie"), true);
+assert.equal(aside("Would you like more water?", "Maya", "Charlie"), true);
+assert.equal(aside("Charlie, what would you ask Maya?", "Maya", "Charlie"), false);
+assert.equal(quickInterjection("Wait! Stop talking."), "stop");
+const floor = new Floor();
+assert.equal(floor.sample(0, 0.2, 0.1).duck, false);
+assert.equal(floor.sample(30, 0.19, 0.1).duck, false);
+assert.equal(floor.sample(60, 0.17, 0.1).duck, true);
+assert.equal(floor.sample(450, 0, 0).duck, false);
+const liveSent = [], liveCaptions = [], requests = [];
+const audio = { muted: false };
+let finishWork;
+const liveHooks = {
+  turn: (role, text, id) => liveCaptions.push([role, text, id]),
+  state(s) { assert.notEqual(s, "thinking"); }, cut() {},
+  workspace: async text => { requests.push(text); return new Promise(resolve => { finishWork = resolve; }); },
+};
+const room = new LiveConversation(liveHooks, e => liveSent.push(e), audio, true, "Charlie", intro);
+const caption = (delta, t, role = "input") => ({type: "session." + role + "_transcript.delta", delta, start_ms: t, end_ms: t + 200});
+const delegate = id => ({ type: "session.delegation.created", delegation: { id, target: "client" } });
+room.remember("Private memory");
+room.receive(caption("Maya, do you", 0));
+room.receive(caption(" want tea?", 200));
+assert.equal(audio.muted, true);
+room.receive(caption("Yes", 500, "output"));
+assert.equal(liveCaptions.at(-1)[1], "Maya, do you want tea?");
+room.receive(caption("Charlie, show my invoices", 2000));
+assert.equal(audio.muted, false);
+room.receive(delegate("demo"));
+room.receive(delegate("demo"));
+assert.equal(liveSent.filter(e => e.delegation_id === "demo").length, 1);
+assert.doesNotMatch(JSON.stringify(liveSent), /Private memory/);
+assert.equal(requests.length, 0);
+room.close();
+const solo = new LiveConversation(liveHooks, e => liveSent.push(e), audio, false);
+solo.receive(caption("Check my calendar", 0));
+solo.receive(delegate("work"));
+await new Promise(resolve => setTimeout(resolve, 330));
+assert.deepEqual(requests, ["Check my calendar"]);
+solo.receive(caption("Stop", 1300));
+assert.equal(audio.muted, true);
+finishWork("Stale result");
+await new Promise(resolve => setImmediate(resolve));
+assert.doesNotMatch(JSON.stringify(liveSent), /Stale result/);
+solo.receive(caption("Actually, check tomorrow", 3200));
+assert.equal(audio.muted, false);
+solo.receive(delegate("new"));
+await new Promise(resolve => setTimeout(resolve, 330));
+finishWork("Two meetings");
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(liveSent.at(-1).type, "session.commentary.append");
+assert.equal(liveSent.at(-1).delegation_id, "new");
+assert.equal(liveSent.at(-1).content, "Two meetings");
+solo.close();
+
 hooks.deregister();
 console.log("conversation assertions passed");

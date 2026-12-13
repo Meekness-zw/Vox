@@ -51,6 +51,7 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interruption("Mm-hmm."), "continue")
         self.assertEqual(interruption("Ehe!"), "continue")
         self.assertEqual(interruption("Wait."), "stop")
+        self.assertEqual(interruption("Wait, stop talking!"), "stop")
         self.assertEqual(interruption("Chimbomira"), "stop")
         self.assertEqual(interruption("Yeah, but make that Tuesday"), "turn")
         self.assertEqual(interruption("Wait, which price?"), "turn")

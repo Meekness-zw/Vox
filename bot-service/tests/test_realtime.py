@@ -36,6 +36,29 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(client.post("/v1/voice/realtime", json=offer, headers=headers).status_code, 503)
             post.assert_awaited_once()
 
+    def test_live_session_and_guest_fallback(self):
+        offer = realtime.Offer(sdp="v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111",
+                               duplex=True, demo=True, instructions="Hello", opening="Greet Maya.")
+        client = AsyncMock()
+        request = httpx.Request("POST", "https://example.com")
+        client.post.side_effect = [
+            httpx.Response(201, json={"transport": {"sdp": "v=0 answer"}}, request=request),
+            httpx.Response(503, request=request),
+            httpx.Response(201, text="v=0 fallback", request=request),
+        ]
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "example", "VOX_REALTIME_DROP": "on", "VOX_LIVE_DROP": "on"}):
+            result = asyncio.run(realtime.negotiate(client, offer))
+            self.assertEqual(result, {"sdp": "v=0 answer", "protocol": "live"})
+            config = client.post.await_args.kwargs["json"]["session"]
+            self.assertFalse(config["store"])
+            self.assertEqual(config["model"], "gpt-live-1.1")
+            self.assertEqual(config["input"][0]["content"][0]["text"], offer.opening)
+            self.assertEqual(config["delegation"]["type"], "client")
+            self.assertEqual(asyncio.run(realtime.negotiate(client, offer)), {"sdp": "v=0 fallback"})
+            fallback = json.loads(client.post.await_args.kwargs["files"]["session"][1])
+            self.assertEqual(fallback["tools"], [])
+            self.assertEqual(fallback["audio"]["input"]["noise_reduction"]["type"], "far_field")
+
     def test_phone_gate_and_native_format(self):
         config = realtime.session("Phone", "cedar", 0.87, True)
         self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])

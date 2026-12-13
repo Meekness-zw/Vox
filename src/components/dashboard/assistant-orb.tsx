@@ -8,6 +8,7 @@ import { Check, Download, ExternalLink, FileSpreadsheet, FileText, Loader2, Mess
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
 import { isUserSpeech, quickInterjection, taskReply, turnDelay } from "@/lib/voice/turn-taking";
 import { explicitStyle, speechSpeed, type ConversationStyle } from "@/lib/conversation-style";
+import { invitesGuest } from "@/lib/assistant/voice-conversation";
 import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
 import { RealtimeDrop } from "@/lib/assistant/realtime";
@@ -213,7 +214,11 @@ export function AssistantOrb({
   /** Live transcription (ElevenLabs) is running: always listening, in any browser. */
   const [earsOk, setEarsOk] = useState(false);
   const native = useRef<RealtimeDrop | null>(null);
-  const [voicePath, setVoicePath] = useState<"Connecting" | "Realtime" | "Backup voice" | "">("");
+  const demoRef = useRef(false);
+  const introducing = useRef(false);
+  const startDemoRef = useRef<(intro: string) => void>(() => {});
+  const [demo, setDemo] = useState(false);
+  const [voicePath, setVoicePath] = useState<"Connecting" | "Live" | "Realtime" | "Backup voice" | "">("");
   const handsFree = browserListens || earsOk || Boolean(voicePath && voicePath !== "Backup voice");
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -386,7 +391,7 @@ export function AssistantOrb({
    * is talking, and if the person starts speaking the AI stops and listens.
    */
   const listen = useCallback((mode: "turn" | "barge" = "turn") => {
-    if (native.current) return;
+    if (native.current || demoRef.current) return;
     if (earsLive.current) {
       // The microphone is always open; this just says whose turn it is.
       if (mode === "turn") {
@@ -974,6 +979,7 @@ export function AssistantOrb({
   }, [stage]);
 
   const call = useCallback(async (payload: Record<string, unknown>, delegated = false) => {
+    if (demoRef.current || introducing.current) return;
     const peer = native.current?.ready ? native.current : null;
     if (peer && !delegated) peer.interrupt();
     const gen = generation.current;
@@ -1161,7 +1167,8 @@ export function AssistantOrb({
 
   const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
-    if (!clean) return;
+    if (!clean || demoRef.current) return;
+    if (!stage && invitesGuest(clean, assistantName)) { startDemoRef.current(clean); return; }
     if (quickInterjection(clean) === "stop" && !pendingRef.current) {
       queued.current = null;
       mergeNext.current = false;
@@ -1226,7 +1233,7 @@ export function AssistantOrb({
     }
     addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined, note: note || undefined });
     void call({ messages: historyOf(turnsRef.current).slice(-40) });
-  }, [call, cancelTask, confirmTask, orientationOffer, router, speak, stopVoices]);
+  }, [assistantName, call, cancelTask, confirmTask, orientationOffer, router, speak, stage, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
   // The AI operating the dashboard.
@@ -1325,7 +1332,7 @@ export function AssistantOrb({
 
   // If news arrives mid-conversation, say it at the next quiet moment.
   announceRef.current = () => {
-    if (!open || !newsRef.current.length || native.current) return;
+    if (!open || !newsRef.current.length || native.current || demoRef.current) return;
     if (statusRef.current !== "listening" || interim) {
       setTimeout(() => announceRef.current(), 3_000);
       return;
@@ -1366,9 +1373,15 @@ export function AssistantOrb({
     setVoicePath("");
   }
 
-  function startVoice(again: boolean, quietStart = false) {
+  function startVoice(again: boolean, quietStart = false, introduction = "") {
     function backup(connected: boolean) {
       setActivity("");
+      if (demoRef.current) {
+        setVoicePath("");
+        setStatus("idle");
+        setError("Demo disconnected. Tap the drop to retry.");
+        return;
+      }
       setVoicePath(stage ? "" : "Backup voice");
       ensureAudio();
       startEars();
@@ -1382,19 +1395,22 @@ export function AssistantOrb({
       backup(false);
       return;
     }
-    const opening = quietStart ? "" : again ? pick(BACK) : greeting(firstName) + (orientationOffer
+    const opening = quietStart ? "" : demoRef.current ? "Welcome the room" : again ? pick(BACK) : greeting(firstName) + (orientationOffer
       ? ` ${orientationOffer.botName} is ready for orientation. Would you like to start now?` : "");
-    orientationOfferPending.current = Boolean(!again && orientationOffer);
+    orientationOfferPending.current = Boolean(!demoRef.current && !again && orientationOffer);
     let connected = false;
     const peer = new RealtimeDrop({
-      ready: () => {
+      idle: () => closeRef.current(),
+      ready: protocol => {
         connected = true;
-        setVoicePath("Realtime");
+        if (protocol === "Live") orientationOfferPending.current = false;
+        setVoicePath(protocol);
         setError("");
       },
       fallback: () => {
         if (native.current !== peer) return;
         native.current = null;
+        if (introducing.current) { closeRef.current(); return; }
         cutInRef.current();
         backup(connected);
       },
@@ -1409,8 +1425,20 @@ export function AssistantOrb({
         setActivity("");
         setInterim("");
         setError("");
+        const visible = turnsRef.current.filter(t => t.text || t.cards?.length || t.files?.length);
+        if (visible.length !== turnsRef.current.length) {
+          turnsRef.current = visible;
+          setTurns(visible);
+        }
       },
-      turn: (role, text, nativeId) => {
+      turn: (role, text, nativeId, partial) => {
+        if (role === "you" && !demoRef.current && text) {
+          introducing.current = invitesGuest(text, assistantName);
+          if (introducing.current) {
+            if (!partial) startDemoRef.current(text);
+            return;
+          }
+        }
         const turns = turnsRef.current;
         const existing = turns.find(t => t.nativeId === nativeId);
         const last = turns.at(-1);
@@ -1418,7 +1446,7 @@ export function AssistantOrb({
         else if (role === "ai" && last?.role === "ai" && !last.nativeId && (!last.text || last.text === text)) {
           updateTurn(last.id, { text, nativeId });
         } else addTurn({ role, text, nativeId });
-        if (role !== "you" || !text) return;
+        if (role !== "you" || !text || partial) return;
         if (signOff(assistantName).test(text.trim())) { closeRef.current(); return; }
         if (orientationOfferPending.current && orientationOffer) {
           orientationOfferPending.current = false;
@@ -1439,6 +1467,7 @@ export function AssistantOrb({
         }
       },
       workspace: async request => {
+        if (demoRef.current || introducing.current || native.current !== peer) return "No private access.";
         const messages = historyOf(turnsRef.current).slice(-38);
         if (messages.at(-1)?.role === "user") {
           messages[messages.length - 1].content += "\n[Context for the dashboard: " + request + "]";
@@ -1450,8 +1479,37 @@ export function AssistantOrb({
     setVoicePath("Connecting");
     setStatus("listening");
     peer.mute(mutedRef.current);
-    void peer.start(historyOf(turnsRef.current), opening);
+    void peer.start(demoRef.current ? [] : historyOf(turnsRef.current), opening, demoRef.current, introduction, assistantName);
   }
+
+  // Always open a new peer. Private session notes, records and outstanding
+  // approvals must never follow the host into a shared microphone session.
+  startDemoRef.current = (introduction: string) => {
+    demoRef.current = true;
+    introducing.current = false;
+    setDemo(true);
+    generation.current++;
+    disconnectNative();
+    stopVoices();
+    stopEars();
+    ending.current = false;
+    queued.current = null;
+    pendingRef.current = null;
+    setPending(null);
+    setViewer(null);
+    setLinkOut(null);
+    setTyped("");
+    setError("");
+    setActivity("");
+    setCustomizing(false);
+    reflectedAt.current = 0;
+    turnsRef.current = [];
+    setTurns([]);
+    if (introduction) addTurn({ role: "you", text: introduction });
+    voiceRef.current = true;
+    setVoiceOn(true);
+    startVoice(false, false, introduction);
+  };
 
   function openOrb() {
     setOpen(true);
@@ -1460,7 +1518,7 @@ export function AssistantOrb({
 
   /** The conversation is over: let the AI learn from all of it. */
   function reflect() {
-    if (stage) return;
+    if (stage || demoRef.current || introducing.current) return;
     const said = turnsRef.current.filter((t) => t.role === "you").length;
     if (said <= reflectedAt.current || (said < 2 && !native.current)) return;
     reflectedAt.current = said;
@@ -1481,6 +1539,13 @@ export function AssistantOrb({
     stopEars();
     reflect();
     disconnectNative();
+    if (demoRef.current || introducing.current) {
+      turnsRef.current = [];
+      setTurns([]);
+      reflectedAt.current = 0;
+      demoRef.current = introducing.current = false;
+      setDemo(false);
+    }
     queued.current = null;
     judging.current = null;
     checking.current = null;
@@ -1503,7 +1568,7 @@ export function AssistantOrb({
     setPending(null);
     pendingRef.current = null;
     setError("");
-    if (native.current) { disconnectNative(); startVoice(false); }
+    if (native.current || demoRef.current) { disconnectNative(); startVoice(false); }
     else greet(false);
   }
 
@@ -1523,6 +1588,7 @@ export function AssistantOrb({
   }
 
   function dropPressed() {
+    if (demoRef.current && !native.current) { startVoice(false); return; }
     if (native.current) {
       if (mutedRef.current) { setMuted(false); mutedRef.current = false; native.current.mute(false); }
       if (native.current.ready) native.current.interrupt();
@@ -1540,6 +1606,7 @@ export function AssistantOrb({
   }
 
   async function micPressed() {
+    if (demoRef.current && !native.current) { startVoice(false); return; }
     if (handsFree) {
       const next = !muted;
       setMuted(next);
@@ -1753,6 +1820,15 @@ export function AssistantOrb({
     );
   }
 
+  const demoControl = (
+    <button type="button" onClick={() => demo ? closeOrb() : startDemoRef.current("")}
+      aria-pressed={demo}
+      title={demo ? "End demo and clear this conversation" : "Start a fresh voice session without workspace access or personal memory"}
+      className={cn("whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-medium", demo ? "bg-ink text-white" : "text-ink/75 hover:bg-white/80")}>
+      {demo ? "End demo" : "Client demo"}
+    </button>
+  );
+
   const floating = (
     <>
       {/* The orb */}
@@ -1803,7 +1879,7 @@ export function AssistantOrb({
           )}
           {pending && (
             <div className="glass flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-ink shadow-xl">
-              <span className="text-xs text-ink/70">{voicePath === "Realtime" ? pending.summary : pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
+              <span className="text-xs text-ink/70">{(voicePath === "Live" || voicePath === "Realtime") ? pending.summary : pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
               <button type="button" onClick={confirmTask} className="inline-flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-xs font-semibold text-white hover:bg-ink/90">
                 <Check className="size-3.5" /> Confirm
               </button>
@@ -1822,7 +1898,7 @@ export function AssistantOrb({
                   error ? "text-danger" : "text-ink/65"
                 )}
               >
-                {voicePath && !error && <span>{voicePath} · </span>}
+                {demo && <span>Demo · </span>}{voicePath && !error && <span>{voicePath} · </span>}
                 {error
                   ? error
                   : status === "thinking"
@@ -1832,6 +1908,7 @@ export function AssistantOrb({
                     : status === "listening" && notForMe ? `Not answering · say “${assistantName || "hey"}” if that was for me` : LABEL[status]}
               </p>
               <div className="glass flex items-center gap-0.5 rounded-full p-1 text-ink shadow-lg">
+                {demoControl}
                 <button
                   type="button"
                   onClick={micPressed}
@@ -1890,13 +1967,13 @@ export function AssistantOrb({
             <div className="min-w-0 flex-1">
               <p className="truncate font-heading text-base">{title}</p>
               <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink/45">
-                {mode === "admin" ? "All clients · tasks need your OK" : "Your business · tasks need your OK"}
+                {demo ? "Client demo · Workspace off" : mode === "admin" ? "All clients · tasks need your OK" : "Your business · tasks need your OK"}
               </p>
             </div>
             <button type="button" onClick={() => setCustomizing((v) => !v)} aria-pressed={customizing} title="Customize the drop" aria-label="Customize the drop" className={chatIcon}>
               <Palette className="size-4" />
             </button>
-            <button type="button" onClick={toggleVoice} aria-pressed={voiceOn} title={voiceOn ? "Voice on: replies are spoken" : "Voice off: text only"} aria-label={voiceOn ? "Turn the voice off" : "Turn the voice on"} className={chatIcon}>
+            <button type="button" hidden={demo} onClick={toggleVoice} aria-pressed={voiceOn} title={voiceOn ? "Voice on: replies are spoken" : "Voice off: text only"} aria-label={voiceOn ? "Turn the voice off" : "Turn the voice on"} className={chatIcon}>
               {voiceOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
             </button>
             <button type="button" onClick={restart} title="New conversation" aria-label="New conversation" className={chatIcon}>
@@ -1942,10 +2019,14 @@ export function AssistantOrb({
             </p>
           </div>
 
+          <div className="relative flex items-center justify-center gap-2 pb-2">
+            {demoControl}
+            {demo && <span className="text-xs text-ink/65">Voice only · Cleared when you end</span>}
+          </div>
           <div ref={scroller} className="relative flex-1 space-y-3 overflow-y-auto border-t border-black/5 bg-white/70 px-4 py-4" aria-live="polite">
             {turns.map((turn) => (
               <div key={turn.id} className={cn("flex flex-col", turn.role === "you" ? "items-end" : "items-start")}>
-                <p className={cn(
+                {(turn.text || (status === "thinking" && turn === turns.at(-1))) && <p className={cn(
                   "max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-6",
                   turn.role === "you"
                     ? "bg-[color-mix(in_srgb,var(--drop-tint)_24%,white)] text-ink"
@@ -1954,7 +2035,7 @@ export function AssistantOrb({
                   {turn.role === "ai"
                     ? turn.text ? speakable(turn.text) : <span className="inline-flex gap-1 py-1.5" aria-label="Thinking"><Dot /><Dot delay="150ms" /><Dot delay="300ms" /></span>
                     : turn.text}
-                </p>
+                </p>}
                 {turn.files && (
                   <ul className="mt-2 w-full max-w-[88%] space-y-1.5">
                     {turn.files.map((file) => (
@@ -1993,7 +2074,7 @@ export function AssistantOrb({
                   </button>
                 </div>
                 <p className="mt-2 text-[11px] text-ink/45">
-                  {pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</>}
+                  {voicePath === "Live" || voicePath === "Realtime" ? "Use the buttons above to approve or cancel." : pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</>}
                 </p>
               </div>
             )}
@@ -2022,7 +2103,8 @@ export function AssistantOrb({
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               maxLength={4000}
-              placeholder={mode === "admin" ? "Ask about any client…" : "Ask anything, or give me a task…"}
+              disabled={demo}
+              placeholder={demo ? "Talk to the drop in demo mode" : mode === "admin" ? "Ask about any client…" : "Ask anything, or give me a task…"}
               className="h-11 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 text-sm text-ink outline-none placeholder:text-ink/35 focus-visible:ring-2 focus-visible:ring-ring"
             />
             <button type="submit" disabled={!typed.trim() || status === "thinking"} aria-label="Send" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-ink text-white hover:bg-ink/90 disabled:opacity-40">

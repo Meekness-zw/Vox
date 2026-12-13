@@ -2,6 +2,7 @@ import { conversationStyle, styleGuidance } from "@/lib/conversation-style";
 import { streamAssistantTurn, type AssistantTurnMessage } from "@/lib/python-bot";
 import { buildContext } from "@/lib/strategist";
 import { claimWebhookEvent, completeWebhookEvent, getWorkspaceName, listBotRequests, listWorkspaceUsers, listAdminBotRequests, listAdminBots, listAdminClients, releaseWebhookEvent } from "@/lib/repository";
+import { SOCIAL_VOICE, ROOM_VOICE } from "./voice-conversation";
 import { backgroundSummary } from "./power-tools";
 import { createPendingToken, readPendingToken } from "./pending";
 import { getAssistantName } from "./name";
@@ -17,7 +18,7 @@ const MAX_LOOKUPS = 6;
 /** Tool results are cut to this before going to the AI. */
 const MAX_RESULT_CHARS = 9_000;
 
-export const VOICE_STYLE =
+export const VOICE_STYLE = SOCIAL_VOICE + "\n" + ROOM_VOICE + "\n" +
   "Your words are spoken aloud as you write them, so this is a live conversation. Talk the way a person " +
   "talks: natural sentences, contractions, no markdown, headings, bullet points, tables, links or emoji. Say " +
   "numbers the way a person would. Quick exchanges get quick answers; when they want to think something " +

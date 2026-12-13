@@ -17,7 +17,7 @@ def interruption(text: str) -> str:
     words = re.sub(r"[^\w']+", " ", text.lower().replace("’", "'")).strip()
     if re.fullmatch(r"(?:m+ ?h+m+|u+h+ hu+h+|yeah|okay|ok|right|i see|go on|carry on|keep going|ehe|zvakanaka)", words):
         return "continue"
-    if re.fullmatch(r"(?:(?:can|could|would|will) you )?(?:please )?(?:stop(?: talking| speaking)?|pause|wait(?: a (?:moment|second|minute))?|hold on|hang on|one moment|chimbomira|mira)(?: please| now)?", words):
+    if re.fullmatch(r"(?:(?:wait|stop|pause|hold on) )*(?:(?:can|could|would|will) you )?(?:please )?(?:stop(?: talking| speaking)?|pause|wait(?: a (?:moment|second|minute))?|hold on|hang on|one moment|chimbomira|mira)(?: please| now)?", words):
         return "stop"
     return "turn"
 

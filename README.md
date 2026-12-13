@@ -41,24 +41,34 @@ workspace + owner; without a database the app accepts a demo login
 
 ### Native voice
 
-The signed-in dashboard drop and authenticated embedded drop use WebRTC to
-OpenAI Realtime. The microphone starts when a person opens the drop. The
-status pill shows Connecting, Realtime or Backup voice. Tap the drop to
-interrupt even while it is thinking. Mute suspends audio input. End closes
-the microphone and connection. The chat transcript and voice preferences
-use the existing workspace-scoped assistant memory.
+The signed-in dashboard drop and authenticated embedded drop try GPT-Live
+over WebRTC first. The status shows Live after the provider confirms the
+session. Realtime and Backup voice identify the other available paths.
+The microphone starts when a person opens the drop. Talk over a reply or
+tap the drop to interrupt. Mute suspends audio input. End closes the
+microphone and connection. Live closes after two minutes of inactivity
+when no work is pending. Muting keeps the session open and can incur usage.
 
-The Realtime voice uses Marin or Cedar, selected from the configured voice
-gender or agent label. The original voice is kept for backup. Use the
-on-screen Confirm or Cancel buttons when Realtime proposes a dashboard
+Choose **Client demo** before inviting a guest. This opens a fresh voice
+session without private notes, prior turns, tools or workspace access.
+Recognized spoken introductions can also open a demo. Wait for the Demo
+indicator before sharing the mic. Names, who is addressed and conversational
+cues help distinguish speakers on one microphone. They cannot verify identity.
+End demo closes the session and clears its local transcript. Demo mode never
+sends turns for personal memory, and stops if native voice is unavailable.
+Regular private conversations retain workspace-scoped voice preferences.
+
+Live uses Gleam or Meridian. Realtime uses Marin or Cedar, selected from
+the configured voice gender or agent label. The original voice is kept for
+backup. Use the on-screen Confirm or Cancel buttons when voice proposes a dashboard
 change. Only the existing authenticated dashboard routes can execute that
 change. An interruption cannot undo an action already submitted.
 
 On Railway configure `OPENAI_API_KEY`, `VOX_BOT_SERVICE_TOKEN` and
 `VOX_APP_URL`. Use the same service token on Vercel and point
-`VOX_BOT_SERVICE_URL` to Railway. The default `VOX_REALTIME_MODEL` is
-`gpt-realtime`. Audio sessions use the OpenAI account's Realtime quota and
-billing. Set `VOX_REALTIME_DROP=off` or `VOX_REALTIME_CALLS=off` on Railway
+`VOX_BOT_SERVICE_URL` to Railway. Live uses `gpt-live-1.1` and incurs time-based usage.
+Set `VOX_LIVE_DROP=off` on Railway to use Realtime directly. The default
+`VOX_REALTIME_MODEL` is `gpt-realtime` for browser fallback and phone calls. Set `VOX_REALTIME_DROP=off` or `VOX_REALTIME_CALLS=off` on Railway
 to restore the earlier pipeline for that surface. Phone calls over Twilio
 Media Streams pass native 8 kHz mu-law. Each caller turn checks inbox
 automation and human handoff before the model speaks. Business-specific
