@@ -113,12 +113,14 @@ export async function POST(req: Request) {
         } else if (typeof body.confirm === "string" && body.confirm) {
           await confirmAssistantTask({ ctx, token: body.confirm, messages, voice, emit });
         } else {
-          await assistantTurn({ ctx, messages, voice, emit });
+          await assistantTurn({ ctx, messages, voice, emit, signal: req.signal });
         }
         emit({ type: "done" });
       } catch (error) {
-        console.error("Assistant turn failed", error);
-        emit({ type: "error", message: error instanceof Error ? error.message : "Your AI could not answer just now." });
+        if (!req.signal.aborted || body.confirm) {
+          console.error("Assistant turn failed", error);
+          emit({ type: "error", message: error instanceof Error ? error.message : "Your AI could not answer just now." });
+        }
       }
       open = false;
       try { controller.close(); } catch {}

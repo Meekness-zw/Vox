@@ -302,14 +302,15 @@ export async function requestAssistantTurn(input: {
   tools: AssistantToolSpec[];
   voice: boolean;
   depth?: "fast" | "deep";
+  signal?: AbortSignal;
 }): Promise<{ reply: string; action?: { name: string; arguments: Record<string, unknown> } }> {
   let response: Response;
   try {
     response = await fetch(`${baseUrl()}/v1/assistant`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(65_000),
+      body: JSON.stringify({ ...input, signal: undefined }),
+      signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(65_000)]) : AbortSignal.timeout(65_000),
       cache: "no-store",
     });
   } catch (error) {
@@ -336,7 +337,7 @@ export type AssistantAction = { name: string; arguments: Record<string, unknown>
  * Falls back to the one-shot endpoint if the bot service is older.
  */
 export async function streamAssistantTurn(
-  input: { system: string; messages: AssistantTurnMessage[]; tools: AssistantToolSpec[]; voice: boolean; depth?: "fast" | "deep" },
+  input: { system: string; messages: AssistantTurnMessage[]; tools: AssistantToolSpec[]; voice: boolean; depth?: "fast" | "deep"; signal?: AbortSignal },
   onText: (delta: string) => void,
 ): Promise<{ text: string; actions: AssistantAction[] }> {
   let response: Response;
@@ -344,8 +345,8 @@ export async function streamAssistantTurn(
     response = await fetch(`${baseUrl()}/v1/assistant/stream`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(65_000),
+      body: JSON.stringify({ ...input, signal: undefined }),
+      signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(65_000)]) : AbortSignal.timeout(65_000),
       cache: "no-store",
     });
   } catch (error) {
@@ -524,7 +525,7 @@ export async function requestVoiceList(): Promise<VoiceOption[] | null> {
 
 export async function requestRealtimeAnswer(input: {
   sdp: string; instructions: string; voice: string; speed: number;
-  duplex: boolean; demo: boolean; opening: string;
+  duplex: boolean; demo: boolean; opening: string; patience?: "fast" | "natural" | "patient";
 }, signal: AbortSignal) {
   const response = await fetch(`${baseUrl()}/v1/voice/realtime`, {
     method: "POST", headers: headers(), body: JSON.stringify(input), cache: "no-store",

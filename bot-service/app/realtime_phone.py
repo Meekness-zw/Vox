@@ -29,6 +29,7 @@ class PhoneSession:
         self.version = None
         self.current_input = ""
         self.output = ""
+        self.awaiting_playout: tuple[int, str] | None = None
         self.played: dict[str, int] = {}
         self.marks: dict[str, tuple[str, int]] = {}
         self.work: asyncio.Queue[tuple[int, str, Any]] = asyncio.Queue(maxsize=64)
@@ -72,6 +73,11 @@ class PhoneSession:
                 if mark:
                     item, length = mark
                     self.played[item] = self.played.get(item, 0) + length
+                if not self.marks and self.awaiting_playout:
+                    epoch, text = self.awaiting_playout
+                    self.awaiting_playout = None
+                    if epoch == self.epoch:
+                        self.work.put_nowait((epoch, "spoken", text))
                 if self.ending and not self.marks and self.requested < 0:
                     return
 
@@ -79,6 +85,9 @@ class PhoneSession:
         if not self.marks:
             return
         item = self.output
+        if self.awaiting_playout:
+            self.messages.append({"role": "assistant", "content": "[Playback interrupted. The rest may be unheard. Verify before continuing.]"})
+            self.awaiting_playout = None
         self.marks.clear()
         await self.socket.send_json({"event": "clear", "streamSid": self.sid})
         if item:
@@ -153,7 +162,9 @@ class PhoneSession:
                 else:
                     spoken = " ".join(c.get("transcript", "") for item in output
                                       for c in item.get("content", []))[:4000].strip()
-                    if spoken:
+                    if spoken and self.marks:
+                        self.awaiting_playout = (epoch, spoken)
+                    elif spoken and self.output and self.played.get(self.output):
                         self.work.put_nowait((epoch, "spoken", spoken))
 
     async def business(self) -> None:
@@ -196,7 +207,7 @@ class PhoneSession:
                         "type": "function_call_output", "call_id": call["call_id"], "output": answer["reply"],
                     })
                 await self.respond(tool_choice="none")
-            elif phase == "spoken":
+            elif phase == "spoken" and epoch == self.epoch:
                 result = await self.app("spoken", value)
                 if result.get("paused"):
                     return

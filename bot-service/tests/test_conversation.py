@@ -41,6 +41,15 @@ async def audio(text, voice, speed):
 
 
 class PhoneTests(unittest.IsolatedAsyncioTestCase):
+    def test_stutters_and_waits(self):
+        for word in ["Okay, wait", "No", "Give me a second", "Hold on, give me a moment.", "St-stop"]:
+            self.assertEqual(interruption(word), "stop", word)
+        for word in ["Sure", "Exactly", "Absolutely", "Ehe"]:
+            self.assertEqual(interruption(word), "continue", word)
+        for phrase in ["I, I, I", "Can you, can you", "I was trying to", "I want to create", "ndinoda"]:
+            self.assertTrue(unfinished(phrase), phrase)
+        self.assertFalse(unfinished("How much is it? Um."))
+
     def test_voice_detection_and_interjections(self):
         vad = Utterance()
         for _ in range(4):

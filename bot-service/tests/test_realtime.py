@@ -59,6 +59,17 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(fallback["tools"], [])
             self.assertEqual(fallback["audio"]["input"]["noise_reduction"]["type"], "far_field")
 
+    def test_patience_and_language_hints_never_change_live_protocol(self):
+        for mode, level in (("fast", "high"), ("natural", "auto"), ("patient", "low")):
+            cfg = realtime.session("Test", "marin", 1, patience=mode)
+            self.assertEqual(cfg["audio"]["input"]["turn_detection"]["eagerness"], level)
+            self.assertIn("Shona", cfg["audio"]["input"]["transcription"]["prompt"])
+            self.assertNotIn("language", cfg["audio"]["input"]["transcription"])
+            live = realtime.live_session(realtime.Offer(
+                sdp="v=0\\r\\nm=audio 9 UDP/TLS/RTP/SAVPF 111", patience=mode, instructions="Test"))
+            self.assertNotIn("input", live["audio"])
+            self.assertEqual(live["audio"]["output"]["voice"], "gleam")
+
     def test_phone_gate_and_native_format(self):
         config = realtime.session("Phone", "cedar", 0.87, True)
         self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])
@@ -104,6 +115,30 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         for result in await asyncio.gather(*self.tasks, return_exceptions=True):
             if isinstance(result, Exception):
                 raise result
+
+    async def test_history_waits_for_playout_ack(self):
+        self.bridge.turn = 1
+        self.start(self.bridge.provider, self.bridge.caller)
+        p = self.provider
+        p.emit("response.created", response={"id": "r", "metadata": {"turn": "0"}})
+        audio = base64.b64encode(b"\x10" * 800).decode()
+        p.emit("response.output_audio.delta", item_id="out", response_id="r", delta=audio)
+        p.emit("response.done", response={"id": "r", "status": "completed",
+                                          "output": [{"type": "message", "content": [{"transcript": "The price is fifty."}]}]})
+        mark = await self.call.next_event("mark")
+        await asyncio.sleep(0)
+        self.assertTrue(self.bridge.work.empty())
+        self.call.mark(mark["mark"]["name"])
+        self.assertEqual(await asyncio.wait_for(self.bridge.work.get(), 1), (0, "spoken", "The price is fifty."))
+
+    async def test_clear_discards_undelivered_transcript(self):
+        self.bridge.marks["rt-5"] = ("amount", 800)
+        self.bridge.output = "amount"
+        self.bridge.awaiting_playout = (0, "The price is fifty.")
+        await self.bridge.clear()
+        self.assertIsNone(self.bridge.awaiting_playout)
+        self.assertNotIn("fifty", self.bridge.messages[-1]["content"])
+        self.assertTrue(self.bridge.work.empty())
 
     async def test_audio_interrupt_and_stale_output(self):
         self.start(self.bridge.provider, self.bridge.caller)

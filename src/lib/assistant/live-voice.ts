@@ -1,3 +1,4 @@
+import type { VoiceEvent } from "./conversation-controller";
 import { speechSpeed, type ConversationStyle } from "../conversation-style";
 
 /**
@@ -11,8 +12,39 @@ export type VoiceSession = { token: string; voiceId: string; model: string; pace
 const SAMPLE_RATE = 24_000;
 
 /** Markdown never reaches the voice. */
-const clean = (text: string) =>
-  text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_#>`|]+/g, "").replace(/^\s*[-•]\s+/gm, "");
+export function spokenText(text: string) {
+  return text.replace(/```[\s\S]*?```/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/(?:https?:\/\/|www\.)[^\s]+/gi, "")
+    .replace(/[*_#>`|]+/g, "").replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\bUSD\s*(?=\d)/gi, "US$")
+    .replace(/(?:US)?\$(\d+(?:,\d{3})*)(?:\.(\d{2}))?(?!\d|[.,]\d)/g, (match, whole: string, cents?: string) => {
+      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(whole)) return match;
+      const amount = whole.replace(/,/g, "");
+      return amount + (match.startsWith("US") ? " US" : "") + (amount === "1" ? " dollar" : " dollars") +
+        (Number(cents) ? " and " + Number(cents) + (cents === "01" ? " cent" : " cents") : "");
+    })
+    .replace(/\b(e\.g\.|i\.e\.)\s/gi, abbreviation => abbreviation.toLowerCase().startsWith("e") ? "for example " : "that is ")
+    .replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, (raw) => {
+      const date = new Date(raw + "T00:00:00Z");
+      return Number.isFinite(+date) && date.toISOString().startsWith(raw)
+        ? date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : raw;
+    });
+}
+
+// Keep decimals, honorifics and abbreviations intact across streamed tokens.
+export function phraseEnd(text: string, min = 1) {
+  for (const point of text.matchAll(/[.!?…]["')\]]*(?=\s)|\n/g)) {
+    const end = point.index + point[0].length;
+    if (end < min || /(?:\b(?:mr|ms|mrs|dr|prof|st|e\.g|i\.e)|\b[A-Z])\.$/i.test(text.slice(0, end))) continue;
+    return end;
+  }
+  if (text.length >= 110) {
+    for (const pause of text.matchAll(/[,;:]\s/g)) {
+      if (pause.index >= Math.max(min, 44)) return pause.index + 2;
+    }
+  }
+  return -1;
+}
 
 export class LiveVoice {
   readonly done: Promise<void>;
@@ -32,7 +64,7 @@ export class LiveVoice {
     private ctx: AudioContext,
     private out: AudioNode,
     session: VoiceSession,
-    private on: { start: () => void; fail: () => void },
+    private on: { start: () => void; fail: () => void; mark?: (event: VoiceEvent) => void },
   ) {
     this.done = new Promise((resolve) => { this.resolve = resolve; });
     const params = new URLSearchParams({
@@ -45,6 +77,7 @@ export class LiveVoice {
       `wss://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(session.voiceId)}/stream-input?${params}`,
     );
     this.ws.onopen = () => {
+      if (this.settled) return;
       this.ws.send(JSON.stringify({
         text: " ",
         voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.1, use_speaker_boost: true, speed: speechSpeed(session.pace) },
@@ -66,18 +99,14 @@ export class LiveVoice {
    * sentence comes out in one natural breath instead of word by word.
    */
   write(delta: string) {
+    if (this.settled) return;
     this.unsent += delta;
-    let cut = -1;
-    for (const match of this.unsent.matchAll(/[.!?…]["')\]]*\s|\n/g)) cut = match.index + match[0].length;
-    // A long run without a full stop is voiced at a natural pause instead.
-    if (cut < 0 && this.unsent.length > 140) {
-      const pause = Math.max(this.unsent.lastIndexOf(", "), this.unsent.lastIndexOf("; "), this.unsent.lastIndexOf(": "));
-      if (pause > 40) cut = pause + 2;
+    let cut;
+    while ((cut = phraseEnd(this.unsent)) > 0) {
+      const ready = spokenText(this.unsent.slice(0, cut)).trim();
+      this.unsent = this.unsent.slice(cut);
+      if (ready) this.post({ text: ready + " ", flush: true });
     }
-    if (cut < 0) return;
-    const ready = clean(this.unsent.slice(0, cut)).trim();
-    this.unsent = this.unsent.slice(cut);
-    if (ready) this.post({ text: `${ready} `, flush: true });
   }
 
   /** Something already complete, such as a greeting. */
@@ -87,7 +116,7 @@ export class LiveVoice {
 
   /** The AI has finished: say whatever is left, then close. */
   end() {
-    const rest = clean(this.unsent).trim();
+    const rest = spokenText(this.unsent).trim();
     this.unsent = "";
     if (rest) this.post({ text: `${rest} ` });
     this.post({ text: " ", flush: true });
@@ -96,21 +125,33 @@ export class LiveVoice {
 
   /** Speak what has been sent so far without waiting for more (e.g. "one moment"). */
   flush() {
-    const rest = clean(this.unsent);
+    const rest = spokenText(this.unsent);
     this.unsent = "";
     this.post({ text: rest.trim() ? `${rest.trim()} ` : " ", flush: true });
   }
 
   /** Stop talking now (the user interrupted or moved on). */
   stop() {
+    if (this.settled) return;
     this.settled = true;
-    try { this.ws.close(); } catch {}
-    for (const source of this.sources) { try { source.stop(); } catch {} }
+    this.outbox = [];
+    this.unsent = "";
+    this.leftover = null;
+    this.nextAt = 0;
+    this.ws.onmessage = this.ws.onopen = this.ws.onerror = this.ws.onclose = null;
+    this.ws.close();
+    for (const source of this.sources) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+    }
+    this.on.mark?.("buffer_cleared");
     this.sources.clear();
     this.resolve();
   }
 
   private post(message: Record<string, unknown>) {
+    if (this.settled) return;
     const json = JSON.stringify(message);
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(json);
     else if (this.ws.readyState === WebSocket.CONNECTING) this.outbox.push(json);
@@ -142,6 +183,7 @@ export class LiveVoice {
 
   /** 16-bit little-endian PCM, scheduled back to back with no gaps. */
   private play(base64: string) {
+    if (!this.started) this.on.mark?.("audio_received");
     const binary = atob(base64);
     let bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -165,20 +207,22 @@ export class LiveVoice {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.out);
-    const lead = this.started ? 0.02 : 0.065;
+    const lead = this.started ? 0.02 : 0.04;
     const startAt = Math.max(this.ctx.currentTime + lead, this.nextAt);
     source.start(startAt);
     this.nextAt = startAt + buffer.duration;
-    if (!this.started) { this.started = true; this.on.start(); }
+    if (!this.started) { this.started = true; this.on.mark?.("scheduled"); this.on.start(); }
     this.sources.add(source);
     source.onended = () => {
       this.sources.delete(source);
+      source.disconnect();
       this.check();
     };
   }
 
   private check() {
-    if (this.generated && this.sources.size === 0) {
+    if (!this.settled && this.generated && this.sources.size === 0) {
+      this.on.mark?.("playback_end");
       this.settled = true;
       this.resolve();
     }

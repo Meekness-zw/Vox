@@ -49,7 +49,7 @@ assert.equal(taskReply("Yes, go ahead.", false, false), "confirm");
 // Load the same browser helpers the app uses without a bundler.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (["./turn-taking", "../voice/turn-taking", "./client-auth", "./live-conversation", "./voice-conversation"].includes(specifier)) return next(specifier + ".ts", context);
+    if (["./conversation-controller", "./turn-taking", "../voice/turn-taking", "./client-auth", "./live-conversation", "./voice-conversation"].includes(specifier)) return next(specifier + ".ts", context);
     if (specifier === "@/lib/conversation-style") return next("../src/lib/conversation-style.ts", { ...context, parentURL: import.meta.url });
     if (specifier === "@/lib/db") return next("../src/lib/db/index.ts", { ...context, parentURL: import.meta.url });
     if (specifier === "@/lib/python-bot") return next("../src/lib/python-bot.ts", { ...context, parentURL: import.meta.url });

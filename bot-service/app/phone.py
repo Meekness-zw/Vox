@@ -15,15 +15,23 @@ from fastapi import WebSocket
 def interruption(text: str) -> str:
     """Only classify whole interjections. 'Yeah, but ...' is a new turn."""
     words = re.sub(r"[^\w']+", " ", text.lower().replace("’", "'")).strip()
-    if re.fullmatch(r"(?:m+ ?h+m+|u+h+ hu+h+|yeah|okay|ok|right|i see|go on|carry on|keep going|ehe|zvakanaka)", words):
+    if re.fullmatch(r"(?:m+ ?h+m+|u+h+ hu+h+|yeah|okay|ok|right|i see|sure|exactly|absolutely|go on|carry on|keep going|ehe|zvakanaka)", words):
         return "continue"
+    if re.fullmatch(r"(?:(?:okay|hold on) )?(?:no|kwete|wait|(?:s |st )+stop|give me (?:a|one) (?:moment|minute|second)|let me explain|can i say something)", words):
+        return "stop"
     if re.fullmatch(r"(?:(?:wait|stop|pause|hold on) )*(?:(?:can|could|would|will) you )?(?:please )?(?:stop(?: talking| speaking)?|pause|wait(?: a (?:moment|second|minute))?|hold on|hang on|one moment|chimbomira|mira)(?: please| now)?", words):
         return "stop"
     return "turn"
 
 
 def unfinished(text: str) -> bool:
-    return bool(re.search(r"(?:\b(?:um+|uh+|erm+|and|but|because|i meant|i mean|i need to|i want to|let me think|ndinoda|asi)|…|\.\.\.)[.,! ]*$", text, re.I))
+    if re.search(r"\?\s*(?:um+|uh+|erm+)?[.! ]*$", text, re.I):
+        return False
+    return bool(re.search(
+        r"(?:\b(?:um+|uh+|er+m*|and|then|or|but|because|i meant|i mean|i need to|i want to(?: create)?|"
+        r"i was trying to|let me think|ndinoda|asi|the thing is|you know|i need a|how do i put this|"
+        r"book it for|actually|i was thinking of|what i meant was)|\b(i|to|we|can you|i was)(?:[, ]+\1)+|…|\.\.\.)[.,! ]*$",
+        text, re.I))
 
 
 class Utterance:

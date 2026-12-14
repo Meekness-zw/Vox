@@ -742,7 +742,9 @@ async def run_call(websocket: WebSocket, sid: str, params: dict[str, str],
                 text, detected = await transcribe_mulaw(chunk, language)
                 if not text:
                     continue
-                kind = interruption(text) if overlap else "turn"
+                kind = interruption(text)
+                if kind == "continue" and not overlap:
+                    kind = "turn"
                 if kind == "continue":
                     continue
                 revision += 1
@@ -782,10 +784,18 @@ async def run_call(websocket: WebSocket, sid: str, params: dict[str, str],
                 continue
             if unfinished(pending[-1]):
                 before = revision
-                await asyncio.sleep(0.95)
+                # Wake on a new transcript immediately. Only use the remainder
+                # of the disfluency budget when the speaker stays quiet.
+                changed.clear()
+                try:
+                    await asyncio.wait_for(changed.wait(), timeout=1.45)
+                except asyncio.TimeoutError:
+                    pass
+                if pending:
+                    changed.set()
                 if before != revision or not quiet.is_set():
                     continue
-            transcript = " ".join(pending)[:4000]
+            transcript = " ".join(pending)[-4000:]
             pending.clear()
             changed.clear()
             current = revision
@@ -829,8 +839,8 @@ async def run_call(websocket: WebSocket, sid: str, params: dict[str, str],
             if not started and vad.audio:
                 overlap = playback.active or thinking
                 quiet.clear()
-            if vad.voiced >= 2400 and playback.active and not playback.paused:
-                await playback.pause()  # sustained speech for 300 ms
+            if vad.voiced >= 960 and playback.active and not playback.paused:
+                await playback.pause()  # tentative hold at 120 ms, resume on noise or assent
             if utterance:
                 await audio.put((utterance, overlap))
             elif utterance == b"" and not decoding and audio.empty():

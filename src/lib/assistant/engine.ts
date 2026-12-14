@@ -46,19 +46,10 @@ const SHARED_RULES = [
   "To change anything, call the matching task tool with complete details; the app gets their OK before it runs. Never say a task is done until a [TOOL_RESULT] says it succeeded. Background work is only done when you're told it finished.",
   "If you can't do something because there's no tool for it, say so straight, and say how it could be done instead.",
   "If a tool returns an error, say simply what went wrong.",
-  "They can talk over you. Messages marked [interrupted …] tell you what you were in the middle of. Keep your train of thought: if they asked something new while you were mid-task, say so naturally (\"Let me finish this first, then we'll get to that\"), wrap up what you were doing in a sentence or two, then deal with the new thing. If they corrected you, adjust and carry on. Never just drop what you were doing.",
+  "Yield when interrupted. Use the latest correction and keep the other details. With an interrupted or partial reply, never assume any amount, date, approval or next step was heard. Resume only if invited. Check existing results before retrying work. A stop or wait ends speech. Only an explicit request to close the whole conversation ends the session.",
   "What they say reaches you through speech recognition, so it can be misheard. Words marked [heard unclearly: …] may be wrong. If a message doesn't quite make sense, or a key word (a name, a number, an amount, what to delete) is unclear, ask about just that bit, briefly and naturally (\"Sorry, was that Tuesday or Thursday?\"), instead of guessing. Never act on a misheard instruction.",
   "You can operate their dashboard: open pages, put a document on screen, show or hide the transcript, end the conversation. When they ask to see, open or pull up something, do it with those tools instead of describing it.",
 ];
-
-/** A short cue for slower lookups. */
-const FIRST_LOOKUP = [
-  "Give me a second, I'm checking that.",
-  "One moment, let me look into that.",
-  "Hang on, I'm pulling that up.",
-  "Let me have a look.",
-];
-const pick = (lines: string[]) => lines[Math.floor(Math.random() * lines.length)];
 
 /** After this long, the AI answers with what it has instead of looking further. */
 const ANSWER_BY_MS = 8_000;
@@ -245,6 +236,7 @@ export type AssistantEvent =
   | { type: "cards"; cards: AssistantCard[] }
   | { type: "pending"; pending: AssistantPending }
   | { type: "ui"; action: UiAction }
+  | { type: "outcome"; status: "succeeded" | "failed" | "unverified" }
   | { type: "done" }
   | { type: "error"; message: string };
 export type Emit = (event: AssistantEvent) => void;
@@ -275,12 +267,6 @@ const THINK = {
   description: "Use before answering something that needs real thought: a strategy, a tricky decision, weighing numbers or trade-offs. Not for quick questions or small talk.",
   parameters: { type: "object" as const, properties: { about: { type: "string" } } },
 };
-const THINKING = [
-  "Let me think about that properly.",
-  "Good question. Give me a moment to think it through.",
-  "Hmm, let me work through that.",
-];
-
 const lookupLabel = (names: string[]) =>
   `Checking ${[...new Set(names)].map((n) => n.replace(/_/g, " ")).join(", ")}`;
 
@@ -290,6 +276,7 @@ const lookupLabel = (names: string[]) =>
  * the turn stops and asks the user to confirm instead.
  */
 export async function assistantTurn(input: {
+  signal?: AbortSignal;
   ctx: AssistantContext;
   messages: AssistantTurnMessage[];
   voice: boolean;
@@ -314,7 +301,9 @@ export async function assistantTurn(input: {
     if (mustAnswer && step > 0) {
       working.push({ role: "user", content: "[TOOL_RESULT] app: Answer now with what you have found so far." });
     }
+    input.signal?.throwIfAborted();
     const result = await streamStep(emit, written, {
+      signal: input.signal,
       system,
       messages: working,
       tools: mustAnswer ? [] : deep ? specs.filter((s) => s.name !== THINK.name) : specs,
@@ -322,10 +311,10 @@ export async function assistantTurn(input: {
       // Quick turns get the quick model; real thinking gets the deeper one.
       depth: deep || step >= 2 ? "deep" : "fast",
     });
+    input.signal?.throwIfAborted();
     if (!deep && result.actions.some((a) => a.name === THINK.name)) {
       deep = true;
       emit({ type: "status", label: "Thinking it through" });
-      if (voice && !result.text && !written.any) say(emit, written, pick(THINKING));
       if (result.text) working.push({ role: "assistant", content: result.text });
       working.push(toolResultMessage(THINK.name, { note: "Take your time: reason it through carefully, use tools if you need facts, then give your considered view." }));
       if (result.actions.every((a) => a.name === THINK.name)) continue;
@@ -368,7 +357,7 @@ export async function assistantTurn(input: {
       if (write.tool.destructive) {
         say(emit, written, `I've got it ready: ${summary} Because that can't be undone, say "confirm" or tap Confirm if that's exactly right.`);
       } else {
-        say(emit, written, `I've got it ready: ${summary} Say the word and I'll do it.`);
+        say(emit, written, `I've got it ready: ${summary} Say "confirm" or tap Confirm to proceed.`);
       }
       emit({ type: "pending", pending: { token: createPendingToken(ctx, write.tool.name, args, summary), summary, destructive: write.tool.destructive } });
       return;
@@ -376,14 +365,10 @@ export async function assistantTurn(input: {
 
     const label = lookupLabel(calls.map((c) => c.tool.name));
     emit({ type: "status", label });
-    // Fast reads need no filler. Give a single spoken cue only if a lookup stalls.
-    const cue = voice && !written.any
-      ? setTimeout(() => {
-        say(emit, written, pick(FIRST_LOOKUP));
-        emit({ type: "status", label }); // flush the cue while the lookup runs
-      }, 750) : undefined;
-    const outputs = await Promise.all(calls.map((c) => runTool(c.tool, ctx, c.action.arguments ?? {})))
-      .finally(() => clearTimeout(cue));
+    // UI progress is separate from the words delivered to the speaker.
+    input.signal?.throwIfAborted();
+    const outputs = await Promise.all(calls.map(c => runTool(c.tool, ctx, c.action.arguments ?? {})));
+    input.signal?.throwIfAborted();
     const cards = outputs.flatMap((o) => o.cards ?? []).slice(0, 8);
     if (cards.length) emit({ type: "cards", cards });
     for (const output of outputs) if (output.ui) emit({ type: "ui", action: output.ui });
@@ -411,7 +396,8 @@ export async function confirmAssistantTask(input: {
   const eventId = `assistant:${pending.nonce}`;
   const claim = await claimWebhookEvent(eventId, "assistant_task");
   if (!claim.claimed) {
-    emit({ type: "text", delta: claim.responseText || "That's already been done." });
+    emit({ type: "outcome", status: claim.responseText ? "succeeded" : "unverified" });
+    emit({ type: "text", delta: claim.responseText || "That request is already in progress. I can't verify completion yet." });
     return;
   }
   emit({ type: "status", label: "Working on it" });
@@ -428,6 +414,7 @@ export async function confirmAssistantTask(input: {
   const fallback = failed ? `That didn't work: ${(output.data as { error: string }).error}` : "Done.";
   if (failed) await releaseWebhookEvent(eventId);
   else await completeWebhookEvent(eventId, "That's already been done.");
+  emit({ type: "outcome", status: failed ? "failed" : "succeeded" });
   if (output.cards?.length) emit({ type: "cards", cards: output.cards });
   if (output.ui) emit({ type: "ui", action: output.ui });
 

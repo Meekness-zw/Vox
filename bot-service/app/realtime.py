@@ -20,6 +20,12 @@ SOCIAL_VOICE = (
     "and address the specific concern. Never read stage directions. Give people space to respond. "
     "If a caller introduces someone, greet them by name and follow who is addressing whom. "
     "Leave side conversations alone. A shared line never verifies identity or consent. "
+    "Respect hesitations, repetitions and restarts. Never finish a sentence unless invited or mention speech difficulties. "
+    "A listener's mm-hmm is not approval or a new request. Wait quietly when asked. Do not ask if they are still there. "
+    "Never assume an interrupted reply was heard. Keep emphasis, negations and repeated digits. "
+    "Answer a quick exchange in a few words. Explain difficult decisions when invited. Avoid automatic follow-up questions, flattery and repeated summaries. "
+    "Change tone immediately when a joke becomes a serious concern. No humour about loss or distress. Do not infer feelings from voice alone. "
+    "Use the caller's language within the business rules. Understand Zimbabwean English, Shona and mixed expressions without imitating accents. "
     "Resolve obvious slips from context and replace just the detail they correct."
 )
 
@@ -42,6 +48,7 @@ class Offer(BaseModel):
     instructions: str = Field(min_length=1, max_length=14000)
     voice: Literal["marin", "cedar"] = "marin"
     speed: float = Field(default=1, ge=0.8, le=1.2)
+    patience: Literal["fast", "natural", "patient"] = "natural"
     duplex: bool = False
     demo: bool = False
     opening: str = Field(default="", max_length=800)
@@ -63,11 +70,12 @@ def live_session(offer: Offer) -> dict[str, Any]:
     return settings
 
 
-def session(instructions: str, voice: str, speed: float, phone: bool = False) -> dict[str, Any]:
+def session(instructions: str, voice: str, speed: float, phone: bool = False, patience: str = "natural") -> dict[str, Any]:
     # Phone turns wait for the inbox's human handoff / pause decision.
     source: dict[str, Any] = {
-        "transcription": {"model": "gpt-4o-mini-transcribe"},
-        "turn_detection": {"type": "semantic_vad", "eagerness": "auto",
+        "transcription": {"model": "gpt-4o-mini-transcribe",
+                          "prompt": "Zimbabwean English and Shona, sometimes mixed. Harare, Bulawayo, Mutare, Chitungwiza, ZiG, EcoCash, ZIMRA. Preserve the speaker's words."},
+        "turn_detection": {"type": "semantic_vad", "eagerness": {"fast": "high", "patient": "low"}.get(patience, "auto"),
                            "create_response": not phone, "interrupt_response": True},
     }
     output: dict[str, Any] = {"voice": voice, "speed": speed}
@@ -115,7 +123,7 @@ async def negotiate(client: httpx.AsyncClient, offer: Offer) -> dict[str, str]:
                 return {"sdp": answer, "protocol": "live"}
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             logging.warning("Live voice unavailable (%s). Trying Realtime.", type(exc).__name__)
-    config = session(offer.instructions, offer.voice, offer.speed)
+    config = session(offer.instructions, offer.voice, offer.speed, patience=offer.patience)
     if offer.demo:
         config["tools"] = []
         config["audio"]["input"]["noise_reduction"] = {"type": "far_field"}

@@ -20,6 +20,8 @@ export type DropStyle = {
   motion: "calm" | "normal" | "lively";
   side: "right" | "left";
   /** ElevenLabs voice; empty means the default voice. */
+  listeningCues: boolean;
+  patience: "fast" | "natural" | "patient";
   voiceId: string;
   voiceName: string;
   voiceGender: "female" | "male";
@@ -33,6 +35,8 @@ export const DEFAULT_DROP: DropStyle = {
   glow: 0,
   motion: "normal",
   side: "right",
+  listeningCues: true,
+  patience: "natural",
   voiceId: "",
   voiceName: "",
   voiceGender: "male",
@@ -79,6 +83,8 @@ function parse(raw: string | null): DropStyle {
       glow: percent(saved.glow, DEFAULT_DROP.glow),
       motion: pick(saved.motion, ["calm", "normal", "lively"] as const, DEFAULT_DROP.motion),
       side: pick(saved.side, ["right", "left"] as const, DEFAULT_DROP.side),
+      listeningCues: saved.listeningCues !== false,
+      patience: saved.patience === "fast" || saved.patience === "patient" ? saved.patience : "natural",
       voiceId: typeof saved.voiceId === "string" && VOICE_ID.test(saved.voiceId) ? saved.voiceId : "",
       voiceName: typeof saved.voiceName === "string" ? saved.voiceName.slice(0, 60) : "",
       voiceGender: pick(saved.voiceGender, ["female", "male"] as const, DEFAULT_DROP.voiceGender),
@@ -202,6 +208,14 @@ export function DropCustomizer({
       </div>
 
       <VoicePicker style={style} onChange={onChange} />
+
+      <Label>Listening patience · next conversation</Label>
+      <Choice value={style.patience} options={[["fast", "Fast"], ["natural", "Natural"], ["patient", "Patient"]]} onPick={(patience) => onChange({ patience })} />
+
+      <label className="mt-2 flex items-center gap-2 text-xs text-white/80">
+        <input type="checkbox" checked={style.listeningCues} onChange={e => onChange({ listeningCues: e.target.checked })} />
+        Occasional listening cues in native voice
+      </label>
 
       <Label>Colour</Label>
       <div className="grid grid-cols-4 gap-2">

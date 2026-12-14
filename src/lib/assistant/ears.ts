@@ -1,6 +1,7 @@
 "use client";
 
-import { unfinished } from "../voice/turn-taking";
+import type { ConversationController } from "./conversation-controller";
+import { fillerOnly, turnDelay, unfinished } from "../voice/turn-taking";
 import { apiFetch } from "./client-auth";
 
 /**
@@ -31,7 +32,7 @@ const RATE = 16_000;
 /** Commit clean sentences quickly. Hold unfinished thoughts locally. */
 const SILENCE_SECS = 0.6;
 /** Sound must last this long to count as someone talking, not a click or cough. */
-const VOICE_MS = 160;
+const VOICE_MS = 80;
 /** Words Scribe gave less confidence than this are flagged as unclear. */
 const UNSURE_LOGPROB = -1.2;
 
@@ -82,9 +83,11 @@ export class Ears {
    */
   outputLevel: () => number = () => 0;
   /** How much of the AI's voice reaches the microphone, learned as it talks. */
-  private leak = 0.6;
+  private leak = 0.12;
+  private readonly connection = new AbortController();
+  private firstChunk = true;
 
-  constructor(private on: EarsEvents) {}
+  constructor(private on: EarsEvents, private flow?: ConversationController) {}
 
   get ready() {
     return this.socket?.readyState === WebSocket.OPEN;
@@ -92,7 +95,7 @@ export class Ears {
 
   /** Must be called from a tap, so the browser allows the microphone. */
   async start() {
-    this.closed = false;
+    if (this.closed) return;
     if (!this.stream) {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -102,7 +105,9 @@ export class Ears {
         this.stream = null;
         return;
       }
+      this.flow?.mark("mic_ready");
       const ctx = new AudioContext();
+      this.ctx = ctx;
       const source = ctx.createMediaStreamSource(this.stream);
       // ScriptProcessor is old but works everywhere, and needs no extra file.
       const processor = ctx.createScriptProcessor(2048, 1, 1);
@@ -113,7 +118,6 @@ export class Ears {
       mute.gain.value = 0;
       processor.connect(mute);
       mute.connect(ctx.destination);
-      this.ctx = ctx;
       this.processor = processor;
     }
     void this.ctx?.resume();
@@ -135,11 +139,18 @@ export class Ears {
   stop() {
     this.setPaused(true);
     this.closed = true;
-    try { this.socket?.close(); } catch {}
+    this.connection.abort();
+    if (this.socket) {
+      this.socket.onclose = this.socket.onmessage = this.socket.onopen = null;
+      this.socket.close();
+      this.flow?.mark("connection_closed");
+    }
+    if (this.processor) this.processor.onaudioprocess = null;
     this.socket = null;
     this.processor?.disconnect();
     this.processor = null;
     this.stream?.getTracks().forEach((track) => track.stop());
+    if (this.stream) this.flow?.mark("mic_released");
     this.stream = null;
     void this.ctx?.close().catch(() => undefined);
     this.ctx = null;
@@ -150,7 +161,8 @@ export class Ears {
     if (this.closed || this.connecting || this.socket) return;
     this.connecting = true;
     try {
-      const response = await apiFetch("/api/assistant/listen", { method: "POST" });
+      const response = await apiFetch("/api/assistant/listen", { method: "POST", signal: this.connection.signal });
+      if (this.closed) return;
       if (!response.ok) {
         this.on.failed(response.status === 503 ? "unavailable" : "error");
         return;
@@ -168,20 +180,24 @@ export class Ears {
       const socket = new WebSocket(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`);
       this.socket = socket;
       socket.onopen = () => {
+        if (this.closed || this.socket !== socket) return;
+        this.firstChunk = true;
+        this.flow?.mark("connected", "Scribe");
         const queued = this.pending.splice(0);
         for (const chunk of queued) this.send(chunk);
       };
       const opened = performance.now();
-      socket.onmessage = (event) => this.message(String(event.data));
+      socket.onmessage = (event) => { if (this.socket === socket) this.message(String(event.data)); };
       socket.onclose = () => {
-        if (this.socket === socket) this.socket = null;
+        if (this.socket !== socket) return;
+        this.socket = null;
         if (this.closed) return;
         this.quickDrops = performance.now() - opened < 3_000 ? this.quickDrops + 1 : 0;
         if (this.quickDrops >= 3) { this.closed = true; this.on.failed("error"); return; }
         // Sessions end (time limits, network): the next sound opens a new one.
       };
     } catch {
-      this.on.failed("error");
+      if (!this.closed) this.on.failed("error");
     } finally {
       this.connecting = false;
     }
@@ -190,9 +206,10 @@ export class Ears {
   private waitForMore(ms: number) {
     clearTimeout(this.fragmentTimer);
     this.fragmentTimer = setTimeout(() => {
+      if (this.talking && this.fragment) return this.waitForMore(300);
       const heard = this.fragment;
       this.fragment = null;
-      if (heard && !this.paused && !this.closed && !/^(?:um+|uh+|erm+)[., ]*$/i.test(heard.text)) {
+      if (heard && !this.paused && !this.closed && !fillerOnly(heard.text)) {
         this.on.heard(heard);
       }
     }, ms);
@@ -223,7 +240,7 @@ export class Ears {
       this.fragment = null;
       if (unfinished(text) && heard.text.length < 3500) {
         this.fragment = heard;
-        this.waitForMore(1100);
+        this.waitForMore(Math.max(0, (this.flow?.delay(text) ?? turnDelay(text)) - SILENCE_SECS * 1000));
       } else {
         this.on.heard(heard);
       }
@@ -237,9 +254,11 @@ export class Ears {
     this.socket?.send(JSON.stringify({
       message_type: "input_audio_chunk",
       audio_base_64: toBase64(chunk),
+      ...(this.firstChunk ? { previous_text: "Harare, Bulawayo, EcoCash, ZiG, ZIMRA, Shona." } : {}),
       commit: false,
       sample_rate: RATE,
     }));
+    this.firstChunk = false;
   }
 
   private process(input: Float32Array, rate: number) {
@@ -258,19 +277,20 @@ export class Ears {
       this.leak += (ratio - this.leak) * 0.05;
     }
     const echo = out > 0.01 ? out * this.leak * 2.2 : 0;
-    const loud = level > Math.max(0.012, this.floor * 3.5, echo);
+    const loud = level > Math.max(0.008, this.floor * 2.8, echo);
     if (loud) {
       this.quietSince = 0;
       if (!this.loudSince) this.loudSince = now;
       if (!this.talking && now - this.loudSince >= VOICE_MS) {
         this.talking = true;
+        this.flow?.mark(this.fragment ? "resumed" : "speech_start");
         if (this.fragment) this.waitForMore(2400);
         this.on.voice();
       }
     } else {
       this.loudSince = 0;
       if (!this.quietSince) this.quietSince = now;
-      if (this.talking && now - this.quietSince > 500) this.talking = false;
+      if (this.talking && now - this.quietSince > 320) { this.talking = false; this.flow?.mark("pause"); }
       if (out <= 0.01) this.floor += (level - this.floor) * 0.02; // learn the room while it's quiet
     }
     const chunk = downsample(input, rate);

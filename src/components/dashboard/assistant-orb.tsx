@@ -6,11 +6,12 @@ import { createPortal } from "react-dom";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Download, ExternalLink, FileSpreadsheet, FileText, Loader2, MessageSquareText, Palette, Mic, MicOff, Minimize2, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AssistantCard, AssistantMode, AssistantPending } from "@/lib/assistant/types";
-import { isUserSpeech, quickInterjection, taskReply, turnDelay } from "@/lib/voice/turn-taking";
+import { isUserSpeech, quickInterjection, taskReply, unfinished, fillerOnly, correctionHint } from "@/lib/voice/turn-taking";
 import { explicitStyle, speechSpeed, type ConversationStyle } from "@/lib/conversation-style";
-import { invitesGuest } from "@/lib/assistant/voice-conversation";
-import { LiveVoice, type VoiceSession } from "@/lib/assistant/live-voice";
+import { invitesGuest, aside } from "@/lib/assistant/voice-conversation";
+import { LiveVoice, phraseEnd, spokenText, type VoiceSession } from "@/lib/assistant/live-voice";
 import { apiFetch } from "@/lib/assistant/client-auth";
+import { ConversationController, voiceAction } from "@/lib/assistant/conversation-controller";
 import { RealtimeDrop } from "@/lib/assistant/realtime";
 import { Ears, type Heard } from "@/lib/assistant/ears";
 import { playThroughCallAudio } from "@/lib/assistant/echo-route";
@@ -26,6 +27,7 @@ type Turn = {
   id: number; nativeId?: string; role: "you" | "ai"; text: string; cards?: AssistantCard[]; unclear?: string[]; files?: FileLink[];
   /** For the AI only: what was going on when they said it (e.g. they talked over it). */
   note?: string;
+  partial?: boolean;
 };
 type Status = "idle" | "thinking" | "speaking" | "listening" | "recording";
 
@@ -53,11 +55,12 @@ const noSubscribe = () => () => {};
  * On a client's own website, ask the drop's script on the page for what's on
  * screen (address, title, visible text). Nothing comes back if they turned it off.
  */
-function readHostPage(): Promise<{ url: string; title: string; text: string } | null> {
+function readHostPage(signal: AbortSignal): Promise<{ url: string; title: string; text: string } | null> {
   if (window.parent === window) return Promise.resolve(null);
   return new Promise((resolve) => {
     const id = Math.random().toString(36).slice(2);
     const done = (page: { url: string; title: string; text: string } | null) => {
+      signal.removeEventListener("abort", cancelled);
       window.removeEventListener("message", onMessage);
       clearTimeout(timer);
       resolve(page);
@@ -67,7 +70,9 @@ function readHostPage(): Promise<{ url: string; title: string; text: string } | 
       const page = event.data.page;
       done(page && typeof page.url === "string" ? { url: String(page.url), title: String(page.title ?? ""), text: String(page.text ?? "") } : null);
     };
-    const timer = setTimeout(() => done(null), 600);
+    const cancelled = () => done(null);
+    const timer = setTimeout(cancelled, 600);
+    signal.addEventListener("abort", cancelled, { once: true });
     window.addEventListener("message", onMessage);
     window.parent.postMessage({ type: "auvryx-page-read", id }, "*");
   });
@@ -92,9 +97,9 @@ function naturalBrowserVoice() {
     ?? english[0];
 }
 
-async function fetchVoiceSession(url = "/api/assistant/voice"): Promise<VoiceSession | "unavailable" | null> {
+async function fetchVoiceSession(url = "/api/assistant/voice", signal?: AbortSignal): Promise<VoiceSession | "unavailable" | null> {
   try {
-    const response = await apiFetch(url, { method: "POST" });
+    const response = await apiFetch(url, { method: "POST", signal });
     if (response.status === 503 || response.status === 403) return "unavailable";
     if (!response.ok) return null;
     return (await response.json()) as VoiceSession;
@@ -146,25 +151,11 @@ function playClip(player: HTMLAudioElement, url: string, onDone: () => void) {
 const historyOf = (turns: Turn[]): { role: "user" | "assistant"; content: string }[] =>
   turns.filter((t) => t.text.trim()).map((t) => ({
     role: t.role === "you" ? "user" : "assistant",
-    content: [t.note, t.text, t.unclear?.length ? `[heard unclearly: ${t.unclear.join(", ")}]` : ""].filter(Boolean).join(" "),
+    content: t.partial && t.role === "ai"
+      ? "[Interrupted playback. Content may be unheard. Verify any missing facts before continuing. Never repeat a committed action.]"
+      : [t.note, t.text, t.role === "you" ? correctionHint(t.text) : "", t.unclear?.length ? `[heard unclearly: ${t.unclear.join(", ")}]` : ""].filter(Boolean).join(" "),
   }));
 
-/**
- * "End the chat", "that's all", "bye": the drop closes straight away. Only
- * when that's the whole thing they said, so "end the chat with the client
- * after this" doesn't close it.
- */
-function signOff(name = "") {
-  const me = name.trim() ? `(?:${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})` : "(?!)";
-  return new RegExp(
-    String.raw`^(?:(?:okay|ok|alright|right|great|perfect|cool|thanks|thank you|cheers)[,.!]?\s+)*` +
-    String.raw`(?:(?:hey\s+)?${me}[,.]?\s+)?` +
-    String.raw`(?:(?:please\s+)?(?:end|close|stop|finish)\s+(?:the\s+|this\s+|our\s+)?(?:chat|call|conversation|meeting|session)` +
-    String.raw`|that'?s (?:all|it)(?: for (?:now|today))?|we'?re done(?: here)?|good ?bye|bye(?:[ -]bye)?|stop listening|go to sleep|you can go)` +
-    String.raw`(?:[,.!]?\s+(?:now|for now|thanks|thank you|please|${me}))*[.!]?$`,
-    "iu",
-  );
-}
 /** Right after the AI speaks, whatever they say is a reply to it; after that, check first. */
 const FOLLOW_UP_MS = 10_000;
 /** How long a question from the AI stays open for an answer. */
@@ -184,7 +175,7 @@ const LABEL: Record<Status, string> = {
  * The orb in the corner of every dashboard page. Click it and talk: a client
  * gets their Business AI (updates, records, tasks in their own business);
  * the Auvryx admin gets the platform operations AI. Tasks are only carried
- * out after the user confirms, by tapping or by saying yes.
+ * out after a verified confirmation.
  */
 export function AssistantOrb({
   mode,
@@ -213,6 +204,12 @@ export function AssistantOrb({
   const browserListens = useSyncExternalStore(noSubscribe, () => Boolean(recognitionCtor()), () => true);
   /** Live transcription (ElevenLabs) is running: always listening, in any browser. */
   const [earsOk, setEarsOk] = useState(false);
+  const [flow] = useState(() => new ConversationController());
+  const voiceOwner = useRef<SpeechSynthesisUtterance | null>(null);
+  const clipAbort = useRef<AbortController | null>(null);
+  const cancelClip = useRef<(() => void) | null>(null);
+  const browserFragment = useRef("");
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const native = useRef<RealtimeDrop | null>(null);
   const demoRef = useRef(false);
   const introducing = useRef(false);
@@ -298,12 +295,13 @@ export function AssistantOrb({
   });
   const announceRef = useRef<() => void>(() => {});
 
-  const generation = useRef(0);
+  const dispose = useRef<() => void>(() => {});
   const audio = useRef<HTMLAudioElement | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const turnId = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
+  const operations = useRef(new Map<number, string>());
   const pendingRef = useRef<AssistantPending | null>(null);
   const mutedRef = useRef(false);
   const voiceRef = useRef(true);
@@ -363,35 +361,54 @@ export function AssistantOrb({
     setTurns(next);
   };
 
-  const stopVoices = useCallback(() => {
-    judging.current = null;
-    checking.current = null;
-    pausedClip.current = false;
-    if (holding.current) {
-      holding.current = false;
-      clearTimeout(holdTimer.current);
-      void audioCtx.current?.resume();
-    }
-    try { recognition.current?.abort(); } catch {}
-    recognition.current = null;
-    bargeClaim.current = null;
-    if (recorder.current?.state === "recording") recorder.current.stop();
-    abort.current?.abort();
-    abort.current = null;
+  const stopPlayback = useCallback(() => {
+    clearTimeout(holdTimer.current);
+    holding.current = pausedClip.current = false;
     live.current?.stop();
     live.current = null;
     speech.current = { gen: -1, queue: [], running: false, finished: false };
+    clipAbort.current?.abort();
+    clipAbort.current = null;
     audio.current?.pause();
-    window.speechSynthesis?.cancel();
+    cancelClip.current?.();
+    if (voiceOwner.current) {
+      window.speechSynthesis?.cancel();
+      voiceOwner.current = null;
+    }
+    if (flow.active && audioCtx.current?.state === "suspended") void audioCtx.current.resume();
+  }, [flow]);
+
+  const stopVoices = useCallback(() => {
+    judging.current = null;
+    checking.current = null;
+    flow.cancel(retry.current);
+    browserFragment.current = "";
+    const rec = recognition.current;
+    recognition.current = null;
+    if (rec) {
+      rec.onend = rec.onresult = rec.onerror = null;
+      try { rec.abort(); } catch { /* already stopped */ }
+    }
+    bargeClaim.current = null;
+    const recording = recorder.current;
+    recorder.current = null;
+    if (recording) {
+      recording.onstop = recording.ondataavailable = null;
+      if (recording.state === "recording") recording.stop();
+      recording.stream.getTracks().forEach(track => track.stop());
+    }
+    abort.current?.abort();
+    abort.current = null;
+    stopPlayback();
     setInterim("");
-  }, []);
+  }, [flow, stopPlayback]);
 
   /**
    * Listen for the person. "turn": it's their turn to talk. "barge": the AI
    * is talking, and if the person starts speaking the AI stops and listens.
    */
   const listen = useCallback((mode: "turn" | "barge" = "turn") => {
-    if (native.current || demoRef.current) return;
+    if (!flow.active || native.current || demoRef.current) return;
     if (earsLive.current) {
       // The microphone is always open; this just says whose turn it is.
       if (mode === "turn") {
@@ -422,15 +439,18 @@ export function AssistantOrb({
     if (!Ctor) { if (mode === "turn") setStatus("idle"); return; }
     if (recognition.current) return;
     const rec = new Ctor();
-    rec.lang = "en-US";
+    flow.mark("connected", "Browser");
+    rec.lang = /^(sn|en)(-|$)/i.test(navigator.language) ? navigator.language : "en-ZW";
     rec.continuous = true;
     rec.interimResults = true;
     let claimed = mode === "turn";
-    let heard = "";
+    let heard = browserFragment.current;
+    browserFragment.current = "";
+    const utterance = crypto.randomUUID();
     let echo = 0; // what was heard before they cut in is the AI's own voice
-    let latest = "";
+    let latest = heard;
     let tentative = false;
-    let pause: ReturnType<typeof setTimeout> | undefined;
+    const pause = retry;
     // cutIn: their words are already in what was heard, so keep them.
     // Otherwise the AI just finished: everything heard so far was its echo.
     const claim = (cutIn = false) => {
@@ -442,7 +462,7 @@ export function AssistantOrb({
     if (!claimed) bargeClaim.current = claim;
 
     rec.onresult = (event) => {
-      if (rec !== recognition.current) return;
+      if (rec !== recognition.current || !flow.active) return;
       let partial = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
@@ -462,23 +482,27 @@ export function AssistantOrb({
       tentative = Boolean(partial);
       latest = [heard.slice(echo), partial].join(" ").trim();
       setInterim(latest);
+      if (latest) flow.revise(utterance, latest, unfinished(latest));
       // Answer as soon as they pause, not when the browser decides they've stopped.
-      clearTimeout(pause);
-      if (latest) pause = setTimeout(finish, turnDelay(latest));
+      flow.cancel(pause.current);
+      if (latest) pause.current = flow.later(finish, flow.delay(latest));
     };
     // They've paused: answer now rather than waiting for the browser to wind
     // the microphone down (which can add half a second).
     let answered = false;
     const finish = () => {
       if (answered || recognition.current !== rec || !latest) return;
+      if (tentative && voiceAction({ source: "user", final: true, text: latest, name: assistantName })) return;
       answered = true;
       recognition.current = null;
       if (bargeClaim.current === claim) bargeClaim.current = null;
       setInterim("");
       try { rec.abort(); } catch {}
+      if (fillerOnly(latest)) { listenRef.current(); return; }
       askRef.current(latest, tentative && pendingRef.current ? [latest] : []);
     };
     rec.onerror = (event) => {
+      if (recognition.current !== rec) return;
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         mutedRef.current = true;
         setMuted(true);
@@ -489,11 +513,11 @@ export function AssistantOrb({
       if (recognition.current !== rec) return;
       recognition.current = null;
       if (bargeClaim.current === claim) bargeClaim.current = null;
-      clearTimeout(pause);
+      flow.cancel(pause.current);
       setInterim("");
       if (!claimed) {
         // Only ever heard the AI. Keep listening for as long as it talks.
-        setTimeout(() => {
+        pause.current = flow.later(() => {
           const now = statusRef.current;
           if (recognition.current || mutedRef.current || !voiceRef.current) return;
           if (now === "speaking" || now === "thinking") listenRef.current("barge");
@@ -501,14 +525,24 @@ export function AssistantOrb({
         return;
       }
       const said = (heard.slice(echo).trim() || latest).trim();
-      if (said) askRef.current(said, tentative && pendingRef.current ? [said] : []);
+      if (tentative && voiceAction({ source: "user", final: true, text: said, name: assistantName })) {
+        listenRef.current();
+        return;
+      }
+      if (said && unfinished(said)) {
+        // Browser onend may arrive halfway through a thought. Retain this
+        // final fragment while a fresh recognizer listens for continuation.
+        browserFragment.current = said;
+        listenRef.current();
+      } else if (said) askRef.current(said, tentative && pendingRef.current ? [said] : []);
       else if (!mutedRef.current && voiceRef.current) listenRef.current();
       else setStatus("idle");
     };
     recognition.current = rec;
+    if (latest) pause.current = flow.later(finish, flow.delay(latest));
     if (mode === "turn") setStatus("listening");
     try { rec.start(); } catch { /* already started */ }
-  }, []);
+  }, [assistantName, flow]);
   useEffect(() => { listenRef.current = listen; }, [listen]);
 
   /* ---- The always-open microphone ---------------------------------------- */
@@ -516,11 +550,13 @@ export function AssistantOrb({
   /** They started talking over the AI: pause it straight away and listen. */
   const hold = () => {
     if (holding.current) return;
+    flow.mark("overlap");
     holding.current = true;
     void audioCtx.current?.suspend();
     pausedClip.current = Boolean(audio.current && !audio.current.paused);
     if (pausedClip.current) audio.current?.pause();
-    window.speechSynthesis?.pause();
+    if (voiceOwner.current) window.speechSynthesis?.pause();
+    flow.mark("suppressed");
     setStatus("listening");
     clearTimeout(holdTimer.current);
     holdTimer.current = setTimeout(carryOn, HOLD_MS);
@@ -535,7 +571,7 @@ export function AssistantOrb({
     void audioCtx.current?.resume();
     if (pausedClip.current) void audio.current?.play().catch(() => undefined);
     pausedClip.current = false;
-    window.speechSynthesis?.resume();
+    if (voiceOwner.current) window.speechSynthesis?.resume();
     setStatus("speaking");
   };
 
@@ -556,7 +592,7 @@ export function AssistantOrb({
    * the current thing first and then turn to the new one.
    */
   const interject = async (text: string, unclear: string[]) => {
-    const gen = generation.current;
+    const gen = flow.response;
     const prior = judging.current;
     const said = prior ? { text: `${prior.text} ${text}`, unclear: [...prior.unclear, ...unclear] } : { text, unclear };
     judging.current = said;
@@ -574,14 +610,14 @@ export function AssistantOrb({
             ...(stage ? { orientation: stage.agentId } : {}),
             interjection: { said: said.text, aiSaying: aiSaying.current, lastRequest: lastRequest(), busy },
           }),
-          signal: AbortSignal.timeout(1800),
+          signal: AbortSignal.any([flow.signal, AbortSignal.timeout(1800)]),
         });
         if (response.ok) kind = ((await response.json()) as { kind?: string }).kind ?? null;
       } catch {
         // If uncertain, let them take the floor.
       }
     }
-    if (gen !== generation.current || judging.current !== said || mutedRef.current) return;
+    if (gen !== flow.response || judging.current !== said || mutedRef.current || !flow.active) return;
     judging.current = null;
     setInterim("");
     const stillThinking = statusRef.current === "thinking" && !aiSaying.current.trim();
@@ -617,7 +653,7 @@ export function AssistantOrb({
       said.text,
       said.unclear,
       kind === "queue"
-        ? `[interrupted before the full reply played. This is a separate new request: tell them you'll finish this first, wrap up your previous point in a sentence or two, then deal with it.]`
+        ? `[Interrupted. Prioritize the new request. Do not resume the old thread unless invited.]`
         : `[interrupted before the full reply played. Answer this, then pick up where you left off if there was more to say.]`,
     );
   };
@@ -653,7 +689,7 @@ export function AssistantOrb({
       return;
     }
     checking.current = { text, unclear };
-    const gen = generation.current;
+    const gen = flow.response;
     let toMe = true;
     try {
       const recent = turnsRef.current.slice(-6).map((t) => `${t.role === "you" ? "Them" : "Assistant"}: ${t.text.slice(0, 300)}`).join("\n");
@@ -661,16 +697,17 @@ export function AssistantOrb({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...(stage ? { orientation: stage.agentId } : {}), addressed: { said: text, recent } }),
-        signal: AbortSignal.timeout(4_000),
+        signal: AbortSignal.any([flow.signal, AbortSignal.timeout(4_000)]),
       });
       if (response.ok) toMe = ((await response.json()) as { toMe?: boolean }).toMe !== false;
     } catch {
       // Can't tell: answer rather than ignore them.
     }
+    if (gen !== flow.response) return;
     const said = checking.current ?? { text, unclear };
     checking.current = null;
     // Closed, or something else started while deciding.
-    if (gen !== generation.current || earMode.current !== "turn" || mutedRef.current || !voiceRef.current) return;
+    if (gen !== flow.response || earMode.current !== "turn" || mutedRef.current || !voiceRef.current) return;
     setInterim("");
     if (toMe) { askRef.current(said.text, said.unclear); return; }
     // Stay quiet, but show it heard, so they know how to get its attention.
@@ -696,9 +733,11 @@ export function AssistantOrb({
       }
     },
     heard: ({ text, unclear }) => {
-      if (mutedRef.current || !voiceRef.current || earMode.current === "off") return;
+      if (mutedRef.current || !voiceRef.current || !flow.active) return;
       // "End the chat": close now, and wait until they tap the drop again.
-      if (signOff(assistantName).test(text.trim()) && isUserSpeech(text, aiSaying.current)) { closeRef.current(); return; }
+      if (voiceAction({ source: "user", final: true, text, name: assistantName, uncertain: !!unclear.length, echo: earMode.current === "barge" ? aiSaying.current : "" })) { closeRef.current(); return; }
+      if (aside(text, "", assistantName || "Vox")) { if (holding.current) carryOn(); return; }
+      if (earMode.current === "off") return;
       if (earMode.current === "turn") { setInterim(""); void considerTurn(text, unclear); return; }
       // The AI was talking or working when this was said.
       if (quickInterjection(text) === "resume" || !isUserSpeech(text, aiSaying.current)) {
@@ -728,9 +767,9 @@ export function AssistantOrb({
   function startEars() {
     if (ears.current || !navigator.mediaDevices?.getUserMedia) return;
     const instance = new Ears({
-      voice: () => earsRef.current.voice(),
-      partial: (text) => earsRef.current.partial(text),
-      heard: (heard) => earsRef.current.heard(heard),
+      voice: () => { if (ears.current === instance) earsRef.current.voice(); },
+      partial: (text) => { if (ears.current === instance) earsRef.current.partial(text); },
+      heard: (heard) => { if (ears.current === instance) earsRef.current.heard(heard); },
       failed: () => {
         // Fall back to the browser's own listening.
         if (ears.current !== instance) return;
@@ -738,9 +777,9 @@ export function AssistantOrb({
         ears.current = null;
         earsLive.current = false;
         setEarsOk(false);
-        if (statusRef.current === "listening") listenRef.current();
+        if (flow.active) listenRef.current(earMode.current === "barge" ? "barge" : "turn");
       },
-    });
+    }, flow);
     instance.outputLevel = outputLevel;
     ears.current = instance;
     earsLive.current = true;
@@ -751,6 +790,7 @@ export function AssistantOrb({
     bargeClaim.current = null;
     void instance.start().catch(() => {
       if (ears.current !== instance) return;
+      instance.stop();
       ears.current = null;
       earsLive.current = false;
       setEarsOk(false);
@@ -765,20 +805,21 @@ export function AssistantOrb({
     earMode.current = "off";
   }
 
+  function markPartial() {
+    const last = turnsRef.current.findLast(t => t.role === "ai" && t.text.trim());
+    if (!last || last.partial) return;
+    flow.mark("partial");
+    updateTurn(last.id, { partial: true });
+  }
+
   /** The person talked over the AI: stop it, but keep the microphone open. */
   cutInRef.current = () => {
-    holding.current = false;
-    pausedClip.current = false;
-    clearTimeout(holdTimer.current);
-    void audioCtx.current?.resume();
-    generation.current += 1;
+    if (aiSaying.current) markPartial();
+    flow.invalidate();
     abort.current?.abort();
     abort.current = null;
-    live.current?.stop();
-    live.current = null;
-    speech.current = { gen: -1, queue: [], running: false, finished: false };
-    audio.current?.pause();
-    window.speechSynthesis?.cancel();
+    stopPlayback();
+    flow.mark("suppressed");
     setActivity("");
   };
 
@@ -792,13 +833,22 @@ export function AssistantOrb({
       const natural = naturalBrowserVoice();
       if (natural) utterance.voice = natural;
       utterance.rate = speechSpeed(pace.current);
-      utterance.onend = () => resolve();
-      utterance.onerror = () => resolve();
+      utterance.onstart = () => { if (voiceOwner.current === utterance) flow.mark("play_estimate"); };
+      if (!flow.active || window.speechSynthesis.speaking || window.speechSynthesis.pending) return resolve();
+      voiceOwner.current = utterance;
+      utterance.onend = utterance.onerror = () => {
+        if (voiceOwner.current === utterance) voiceOwner.current = null;
+        resolve();
+      };
       window.speechSynthesis.speak(utterance);
     });
     if (!neural.current) return browserVoice;
     try {
+      clipAbort.current ??= new AbortController();
+      const owner = flow.session;
+      const gen = flow.response;
       const response = await apiFetch("/api/tts", {
+        signal: clipAbort.current.signal,
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -810,28 +860,40 @@ export function AssistantOrb({
         }),
       });
       // No neural voice configured: stop asking for one this session.
+      if (!flow.owns(owner, gen)) return () => Promise.resolve();
       if (response.status === 501) neural.current = false;
       if (!response.ok) throw new Error("no neural voice");
       const blob = await response.blob();
+      if (flow.owns(owner, gen)) flow.mark("audio_received");
       return () => new Promise<void>((resolve) => {
         const url = URL.createObjectURL(blob);
         audio.current ??= new Audio();
         if (!holding.current) void audioCtx.current?.resume();
-        playClip(audio.current, url, resolve).catch(() => { URL.revokeObjectURL(url); resolve(); });
-        audio.current.onerror = () => resolve();
-        audio.current.onpause = () => { if (!holding.current) { URL.revokeObjectURL(url); resolve(); } };
+        const player = audio.current;
+        const finish = () => {
+          if (cancelClip.current !== finish) return;
+          cancelClip.current = null;
+          player.onplaying = player.onended = player.onpause = player.onerror = null;
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        cancelClip.current = finish;
+        playClip(player, url, finish).catch(finish);
+        player.onerror = finish;
+        player.onplaying = () => { if (cancelClip.current === finish) flow.mark("play_estimate"); };
+        player.onpause = () => { if (!holding.current) finish(); };
       });
     } catch {
       return browserVoice;
     }
-  }, []);
+  }, [flow]);
 
   /** Once everything queued has been said (or there was nothing), go back to listening. */
   const afterSpeech = useCallback((gen: number) => {
     const s = speech.current;
-    if (gen !== generation.current || s.gen !== gen || s.running || s.queue.length || !s.finished) return;
+    if (gen !== flow.response || s.gen !== gen || s.running || s.queue.length || !s.finished) return;
     listen();
-  }, [listen]);
+  }, [flow, listen]);
 
   const drain = useCallback(async (gen: number) => {
     const s = speech.current;
@@ -839,38 +901,41 @@ export function AssistantOrb({
     setStatus("speaking");
     while (s.queue.length) {
       const play = await s.queue.shift()!;
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
       await play();
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
     }
     s.running = false;
+    flow.mark("playback_end");
     afterSpeech(gen);
-  }, [afterSpeech]);
+  }, [afterSpeech, flow]);
 
   const enqueueSpeech = useCallback((gen: number, text: string) => {
-    const words = speakable(text);
-    if (!voiceRef.current || !words || gen !== generation.current) return;
+    const words = spokenText(text).trim();
+    if (!voiceRef.current || !words || gen !== flow.response) return;
     const s = speech.current;
     if (s.gen !== gen) speech.current = { gen, queue: [], running: false, finished: false };
     speech.current.queue.push(prepare(words.slice(0, 4000)));
     if (!speech.current.running) void drain(gen);
-  }, [drain, prepare]);
+  }, [drain, flow, prepare]);
 
   const finishSpeech = useCallback((gen: number) => {
-    if (gen !== generation.current) return;
+    if (gen !== flow.response) return;
     if (!voiceRef.current) { setStatus("idle"); return; }
     if (speech.current.gen !== gen) speech.current = { gen, queue: [], running: false, finished: false };
     speech.current.finished = true;
     afterSpeech(gen);
-  }, [afterSpeech]);
+  }, [afterSpeech, flow]);
 
   /** Hand out the token fetched earlier and start fetching the next one. */
   const takeVoiceSession = useCallback(async (): Promise<VoiceSession | null> => {
     if (!liveAvailable.current) return null;
     let held = voiceSession.current;
-    if (!held || Date.now() - held.at > 12 * 60_000) held = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
-    voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
+    if (!held || Date.now() - held.at > 12 * 60_000) held = { at: Date.now(), promise: fetchVoiceSession(voiceUrl, flow.active ? flow.signal : undefined) };
+    voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl, flow.active ? flow.signal : undefined) };
+    const owner = flow.session;
     const session = await held.promise;
+    if (!flow.owns(owner)) return null;
     if (session === "unavailable") {
       liveAvailable.current = false;
       voiceSession.current = null;
@@ -880,42 +945,47 @@ export function AssistantOrb({
     defaultVoice.current = session.voiceId;
     pace.current ??= session.pace;
     return { ...session, pace: pace.current, voiceId: !stage && chosenVoice.current || session.voiceId };
-  }, [stage, voiceUrl]);
+  }, [flow, stage, voiceUrl]);
 
   /** Say something complete (a greeting, a short reply) in the live voice. */
   const speak = useCallback((text: string) => {
     if (native.current?.ready) { native.current.say(text); return; }
-    const gen = generation.current;
+    const gen = flow.response;
     if (!voiceRef.current) { setStatus("idle"); return; }
     const clips = () => { enqueueSpeech(gen, text); finishSpeech(gen); };
     aiSaying.current = text;
     listen("barge");
     void takeVoiceSession().then((session) => {
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
       const ctx = audioCtx.current;
       const out = analyser.current;
       if (!session || !ctx || !out) return clips();
       void ctx.resume();
       const voice = new LiveVoice(ctx, out, session, {
-        start: () => { if (gen === generation.current) setStatus("speaking"); },
+        mark: event => { if (gen === flow.response) flow.mark(event); },
+        start: () => {
+          if (gen !== flow.response) return;
+          setStatus("speaking");
+          flow.later(() => { if (live.current === voice && ctx.state === "running") flow.mark("play_estimate"); }, 40, gen);
+        },
         fail: () => { if (live.current === voice) live.current = null; clips(); },
       });
       live.current = voice;
       voice.say(text);
       voice.end();
       void voice.done.then(() => {
-        if (gen !== generation.current || live.current !== voice) return;
+        if (gen !== flow.response || live.current !== voice) return;
         live.current = null;
         listen();
       });
     });
-  }, [enqueueSpeech, finishSpeech, listen, takeVoiceSession]);
+  }, [enqueueSpeech, finishSpeech, flow, listen, takeVoiceSession]);
 
   /** Fetch a voice token ahead of time (on hover), so the greeting is instant. */
   function prefetchVoice() {
     if (!stage) return;
     if (liveAvailable.current && !voiceSession.current) {
-      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl, flow.active ? flow.signal : undefined) };
     }
   }
 
@@ -932,8 +1002,9 @@ export function AssistantOrb({
         analyser.current = node;
         // Switch the voice to call audio once that's ready; until then it plays normally.
         callAudio.current = "starting";
-        void playThroughCallAudio(ctx, node).then((cleanup) => {
-          if (!cleanup || audioCtx.current !== ctx) { cleanup?.(); callAudio.current = null; return; }
+        void playThroughCallAudio(ctx, node, flow.signal).then((cleanup) => {
+          if (audioCtx.current !== ctx) { cleanup?.(); return; }
+          if (!cleanup) { callAudio.current = null; return; }
           try { node.disconnect(ctx.destination); } catch {}
           callAudio.current = cleanup;
         });
@@ -947,7 +1018,7 @@ export function AssistantOrb({
       // No Web Audio: clips still play straight from the audio element.
     }
     if (liveAvailable.current && !voiceSession.current) {
-      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl) };
+      voiceSession.current = { at: Date.now(), promise: fetchVoiceSession(voiceUrl, flow.active ? flow.signal : undefined) };
     }
   }
 
@@ -979,17 +1050,28 @@ export function AssistantOrb({
   }, [stage]);
 
   const call = useCallback(async (payload: Record<string, unknown>, delegated = false) => {
-    if (demoRef.current || introducing.current) return;
+    if (!flow.active || demoRef.current || introducing.current) return;
+    if (!payload.confirm && Array.isArray(payload.messages) && operations.current.size) {
+      const latest = payload.messages.at(-1);
+      if (latest?.role === "user") latest.content += "\n[Prior submitted work, oldest first: " +
+        Array.from(operations.current.values()).slice(-4).join(", ") +
+        ". Check the records before retrying. Do not claim an unverified outcome.]";
+    }
     const peer = native.current?.ready ? native.current : null;
     if (peer && !delegated) peer.interrupt();
-    const gen = generation.current;
+    const gen = flow.response;
+    flow.mark("response_start");
     setStatus("thinking");
     setActivity("");
     setError("");
     abort.current?.abort();
     const controller = new AbortController();
-    abort.current = controller;
+    const submitted = typeof payload.confirm === "string";
+    // Only reads can be abandoned. Consume the outcome of an already
+    // submitted write even after a cut, without forwarding obsolete speech.
+    abort.current = submitted ? null : controller;
     const id = (turnId.current += 1);
+    if (submitted) operations.current.set(id, "unverified");
     aiSaying.current = "";
     listen("barge");
     turnsRef.current = [...turnsRef.current, { id, role: "ai", text: "" }];
@@ -1007,10 +1089,7 @@ export function AssistantOrb({
       let cut = final ? rest.length : -1;
       if (!final) {
         const min = spokenUpTo === 0 ? 1 : 90;
-        for (const match of rest.matchAll(/[.!?](?=\s)|\n/g)) {
-          const end = match.index + 1;
-          if (end >= min) { cut = end; if (spokenUpTo === 0) break; }
-        }
+        cut = phraseEnd(rest, min);
       }
       if (cut <= 0) return;
       const chunk = rest.slice(0, cut).trim();
@@ -1021,20 +1100,25 @@ export function AssistantOrb({
     // The voice: live ElevenLabs if available, else clips, else nothing.
     let voiceMode: "wait" | "live" | "clips" | "none" = !peer && voiceRef.current ? "wait" : "none";
     const toClips = () => {
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
       voiceMode = "clips";
       speakReady(ended);
       if (ended) finishSpeech(gen);
     };
     if (voiceMode === "wait") {
       void takeVoiceSession().then((session) => {
-        if (gen !== generation.current || voiceMode !== "wait") return;
+        if (gen !== flow.response || voiceMode !== "wait") return;
         const ctx = audioCtx.current;
         const out = analyser.current;
         if (!session || !ctx || !out) return toClips();
         void ctx.resume();
         const voice = new LiveVoice(ctx, out, session, {
-          start: () => { if (gen === generation.current) setStatus("speaking"); },
+          mark: event => { if (gen === flow.response) flow.mark(event); },
+        start: () => {
+          if (gen !== flow.response) return;
+          setStatus("speaking");
+          flow.later(() => { if (live.current === voice && ctx.state === "running") flow.mark("play_estimate"); }, 40, gen);
+        },
           fail: () => { if (live.current === voice) live.current = null; toClips(); },
         });
         live.current = voice;
@@ -1042,7 +1126,7 @@ export function AssistantOrb({
         if (text) voice.write(text);
         if (ended) voice.end();
         void voice.done.then(() => {
-          if (gen !== generation.current || voiceMode !== "live" || live.current !== voice) return;
+          if (gen !== flow.response || voiceMode !== "live" || live.current !== voice) return;
           live.current = null;
           listen();
         });
@@ -1065,7 +1149,8 @@ export function AssistantOrb({
 
     try {
       // On their own website: what's on the page they're looking at, right now.
-      const hostPage = embedded ? await readHostPage() : null;
+      const hostPage = embedded ? await readHostPage(controller.signal) : null;
+      if (gen !== flow.response || controller.signal.aborted) { operations.current.delete(id); return; }
       const response = await apiFetch("/api/assistant", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1081,9 +1166,13 @@ export function AssistantOrb({
       let buffer = "";
       let failure = "";
       const handle = (line: string) => {
-        if (!line.trim() || gen !== generation.current) return;
-        let event: { type: string; delta?: string; label?: string; cards?: AssistantCard[]; pending?: AssistantPending; message?: string; action?: UiAction };
+        if (!line.trim() || (!submitted && gen !== flow.response)) return;
+        let event: { type: string; status?: string; delta?: string; label?: string; cards?: AssistantCard[]; pending?: AssistantPending; message?: string; action?: UiAction };
         try { event = JSON.parse(line); } catch { return; }
+        if (submitted && event.type === "outcome" && operations.current.has(id)) {
+          operations.current.set(id, event.status === "succeeded" ? "succeeded" : event.status === "failed" ? "failed" : "unverified");
+        }
+        if (gen !== flow.response) return;
         if (event.type === "text" && event.delta) {
           text += event.delta;
           aiSaying.current = text;
@@ -1114,7 +1203,7 @@ export function AssistantOrb({
         lines.forEach(handle);
       }
       handle(buffer);
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
       setActivity("");
       if (failure && !text) throw new Error(failure);
       if (failure) setError(failure);
@@ -1130,7 +1219,7 @@ export function AssistantOrb({
       }
       voiceEnd();
     } catch (caught) {
-      if (gen !== generation.current) return;
+      if (gen !== flow.response) return;
       setActivity("");
       live.current?.stop();
       live.current = null;
@@ -1140,40 +1229,49 @@ export function AssistantOrb({
       }
       setError(caught instanceof Error ? caught.message : "Your AI could not answer just now.");
       setStatus(peer ? "listening" : "idle");
+    } finally {
+      if (submitted && gen === flow.response) operations.current.delete(id);
     }
-  }, [checkJobs, embedded, enqueueSpeech, finishSpeech, listen, stage, takeVoiceSession]);
+  }, [checkJobs, embedded, enqueueSpeech, finishSpeech, flow, listen, stage, takeVoiceSession]);
 
   const confirmTask = useCallback(() => {
     const task = pendingRef.current;
-    if (!task) return;
-    generation.current += 1;
+    if (!task || !flow.active || demoRef.current || introducing.current) return;
+    flow.invalidate();
     stopVoices();
     setPending(null);
     pendingRef.current = null;
     addTurn({ role: "you", text: "Yes, go ahead." });
     void call({ confirm: task.token, messages: historyOf(turnsRef.current) });
-  }, [call, stopVoices]);
+  }, [call, flow, stopVoices]);
 
   const cancelTask = useCallback(() => {
+    if (!pendingRef.current || !flow.active) return;
     native.current?.interrupt();
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     setPending(null);
     pendingRef.current = null;
     addTurn({ role: "you", text: "No, cancel that." });
     addTurn({ role: "ai", text: "Okay, I've cancelled it. Nothing was changed." });
     void speak("Okay, I've cancelled it. Nothing was changed.");
-  }, [speak, stopVoices]);
+  }, [flow, speak, stopVoices]);
 
   const ask = useCallback((text: string, unclear: string[] = [], note = "") => {
     let clean = text.trim();
-    if (!clean || demoRef.current) return;
+    if (!flow.active || !clean || demoRef.current || introducing.current) return;
+    if (voiceAction({ source: "user", text: clean, name: assistantName, final: true, uncertain: !!unclear.length })) {
+      closeRef.current();
+      return;
+    }
+    if (aside(clean, "", assistantName || "Vox") || fillerOnly(clean)) { listenRef.current(); return; }
+    flow.commit(flow.revise(crypto.randomUUID(), clean));
     if (!stage && invitesGuest(clean, assistantName)) { startDemoRef.current(clean); return; }
-    if (quickInterjection(clean) === "stop" && !pendingRef.current) {
+    if (quickInterjection(clean) === "stop" && (!pendingRef.current || !/^(?:no|kwete)[.! ]*$/i.test(clean))) {
       queued.current = null;
       mergeNext.current = false;
       if (native.current) native.current.interrupt();
-      else { generation.current++; stopVoices(); setActivity(""); listenRef.current(); }
+      else { flow.invalidate(); stopVoices(); setActivity(""); listenRef.current(); }
       return;
     }
     pace.current = explicitStyle(clean).pace ?? pace.current;
@@ -1182,14 +1280,14 @@ export function AssistantOrb({
       const later = /^(?:skip(?: it)?(?: for now)?|not now|no thanks|maybe later|later)[.! ]*$/i.test(clean);
       orientationOfferPending.current = false;
       if (wantsOrientation) {
-        generation.current += 1;
+        flow.invalidate();
         stopVoices();
         addTurn({ role: "you", text: clean });
         router.push(orientationOffer.href);
         return;
       }
       if (later) {
-        generation.current += 1;
+        flow.invalidate();
         stopVoices();
         addTurn({ role: "you", text: clean });
         const reply = "Of course. We can do it later. Your orientation is still waiting on the dashboard whenever you’re ready.";
@@ -1200,11 +1298,12 @@ export function AssistantOrb({
     }
     if (pendingRef.current) {
       const strict = Boolean(pendingRef.current.destructive);
+      if (quickInterjection(clean) === "resume" || /^(?:yes|yup|hongu)[.! ]*$/i.test(clean)) { listenRef.current(); return; }
       const decision = taskReply(clean, strict, unclear.length > 0);
       if (decision === "cancel") return cancelTask();
       if (decision === "confirm") return confirmTask();
       if (decision === "clarify") {
-        generation.current += 1;
+        flow.invalidate();
         stopVoices();
         addTurn({ role: "you", text: clean });
         const check = !strict ? 'I want to be sure I heard you. Say "confirm" or "cancel".' : "Just to be safe, this one can't be undone. Say \"confirm\" and I'll do it, or \"cancel\".";
@@ -1215,7 +1314,7 @@ export function AssistantOrb({
       setPending(null); // they moved on: the proposed task is dropped
       pendingRef.current = null;
     }
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     if (mergeNext.current) {
       // They kept talking before the AI said anything: it's one message.
@@ -1233,7 +1332,7 @@ export function AssistantOrb({
     }
     addTurn({ role: "you", text: clean, unclear: unclear.length ? unclear : undefined, note: note || undefined });
     void call({ messages: historyOf(turnsRef.current).slice(-40) });
-  }, [assistantName, call, cancelTask, confirmTask, orientationOffer, router, speak, stage, stopVoices]);
+  }, [assistantName, call, cancelTask, confirmTask, flow, orientationOffer, router, speak, stage, stopVoices]);
   useEffect(() => { askRef.current = ask; }, [ask]);
 
   // The AI operating the dashboard.
@@ -1243,7 +1342,7 @@ export function AssistantOrb({
       if (!embedded || !carryKey) return;
       // Their site reloads the drop on the new page; carry the conversation over.
       try { sessionStorage.setItem(carryKey, JSON.stringify({ at: Date.now(), turns: turnsRef.current.slice(-30) })); } catch {}
-      setTimeout(() => window.parent.postMessage({ type: "auvryx-page-open", href: action.href }, "*"), 900);
+      flow.later(() => window.parent.postMessage({ type: "auvryx-page-open", href: action.href }, "*"), 900);
       return;
     }
     if (action.kind === "download") {
@@ -1259,7 +1358,8 @@ export function AssistantOrb({
     else if (action.kind === "view") setViewer({ href: action.href, title: action.title });
     else if (action.kind === "transcript") setTranscript(action.show);
     else if (action.kind === "close_view") setViewer(null);
-    else if (action.kind === "end") ending.current = true;
+    // An untrusted model or tool result cannot authorize ending a voice session.
+    // The verified user command is handled before any model request.
   };
   closeRef.current = () => closeOrb();
   reflectRef.current = () => reflect();
@@ -1332,14 +1432,14 @@ export function AssistantOrb({
 
   // If news arrives mid-conversation, say it at the next quiet moment.
   announceRef.current = () => {
-    if (!open || !newsRef.current.length || native.current || demoRef.current) return;
+    if (!flow.active || !open || !newsRef.current.length || native.current || demoRef.current) return;
     if (statusRef.current !== "listening" || interim) {
-      setTimeout(() => announceRef.current(), 3_000);
+      flow.later(() => announceRef.current(), 3_000);
       return;
     }
     const text = tellNews();
     if (!text) return;
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     addTurn({ role: "ai", text });
     speak(text);
@@ -1347,7 +1447,7 @@ export function AssistantOrb({
 
   /** Straight into the conversation: a greeting, no briefing, no waiting. */
   function greet(again: boolean) {
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     const update = stage ? "" : tellNews();
     const text = stage ? (again ? pick(BACK) : orientationGreeting(firstName, stage))
@@ -1374,7 +1474,11 @@ export function AssistantOrb({
   }
 
   function startVoice(again: boolean, quietStart = false, introduction = "") {
+    if (!flow.active) return;
+    const owner = flow.session;
     function backup(connected: boolean) {
+      if (!flow.owns(owner)) return;
+      flow.mark("fallback");
       setActivity("");
       if (demoRef.current) {
         setVoicePath("");
@@ -1400,25 +1504,30 @@ export function AssistantOrb({
     orientationOfferPending.current = Boolean(!demoRef.current && !again && orientationOffer);
     let connected = false;
     const peer = new RealtimeDrop({
-      idle: () => closeRef.current(),
+      flow,
+      interrupted: () => { if (flow.owns(owner) && native.current === peer) markPartial(); },
+      idle: () => { if (flow.owns(owner) && native.current === peer) closeRef.current(); },
       ready: protocol => {
+        if (!flow.owns(owner) || native.current !== peer) return;
         connected = true;
         setVoicePath(protocol);
         setError("");
       },
       fallback: () => {
-        if (native.current !== peer) return;
+        if (!flow.owns(owner) || native.current !== peer) return;
         native.current = null;
         if (introducing.current) { closeRef.current(); return; }
         cutInRef.current();
         backup(connected);
       },
       state: s => {
+        if (!flow.owns(owner) || native.current !== peer) return;
         if (s === "listening" && ending.current) { ending.current = false; closeRef.current(); return; }
         setStatus(s === "listening" && mutedRef.current ? "idle" : s);
       },
       cut: () => {
-        generation.current++;
+        if (!flow.owns(owner) || native.current !== peer) return;
+        flow.invalidate();
         abort.current?.abort();
         abort.current = null;
         setActivity("");
@@ -1430,14 +1539,21 @@ export function AssistantOrb({
           setTurns(visible);
         }
       },
+      guest: (state, text) => {
+        if (native.current !== peer || demoRef.current) return;
+        introducing.current = state === "pending";
+        if (state === "accept") startDemoRef.current(text);
+      },
       turn: (role, text, nativeId, partial) => {
-        if (role === "you" && !demoRef.current && text) {
-          introducing.current = invitesGuest(text, assistantName);
-          if (introducing.current) {
-            if (!partial) startDemoRef.current(text);
-            return;
-          }
+        if (!flow.owns(owner) || native.current !== peer) return;
+        if (role === "you" && partial && text && pendingRef.current && quickInterjection(text) === "correct") {
+          pendingRef.current = null;
+          setPending(null);
         }
+        if (role === "you" && !mutedRef.current && voiceAction({
+          source: "user", final: !partial, name: assistantName, text,
+          echo: statusRef.current === "speaking" ? turnsRef.current.findLast(t => t.role === "ai")?.text : "",
+        })) { closeRef.current(); return; }
         const turns = turnsRef.current;
         const existing = turns.find(t => t.nativeId === nativeId);
         const last = turns.at(-1);
@@ -1446,7 +1562,6 @@ export function AssistantOrb({
           updateTurn(last.id, { text, nativeId });
         } else addTurn({ role, text, nativeId });
         if (role !== "you" || !text || partial) return;
-        if (signOff(assistantName).test(text.trim())) { closeRef.current(); return; }
         if (orientationOfferPending.current && orientationOffer) {
           orientationOfferPending.current = false;
           if (/^(?:yes|sure|okay|let's start|start orientation)[.! ]*$/i.test(text)) {
@@ -1466,7 +1581,7 @@ export function AssistantOrb({
         }
       },
       workspace: async request => {
-        if (demoRef.current || introducing.current || native.current !== peer) return "No private access.";
+        if (!flow.owns(owner) || demoRef.current || introducing.current || native.current !== peer) return "No private access.";
         const messages = historyOf(turnsRef.current).slice(-38);
         if (messages.at(-1)?.role === "user") {
           messages[messages.length - 1].content += "\n[Context for the dashboard: " + request + "]";
@@ -1479,20 +1594,20 @@ export function AssistantOrb({
     setStatus("listening");
     peer.mute(mutedRef.current);
     void peer.start(demoRef.current ? [] : historyOf(turnsRef.current), opening, {
-      demo: demoRef.current, introduction, assistant: assistantName, orientation: orientationOfferPending.current,
+      demo: demoRef.current, listeningCues: dropStyle.listeningCues, introduction, assistant: assistantName, orientation: orientationOfferPending.current,
     });
   }
 
   // Always open a new peer. Private session notes, records and outstanding
   // approvals must never follow the host into a shared microphone session.
   startDemoRef.current = (introduction: string) => {
+    if (!flow.active) return;
     demoRef.current = true;
+    operations.current.clear();
+    flow.end(releaseSession);
+    flow.start(dropStyle.patience);
     introducing.current = false;
     setDemo(true);
-    generation.current++;
-    disconnectNative();
-    stopVoices();
-    stopEars();
     ending.current = false;
     queued.current = null;
     pendingRef.current = null;
@@ -1513,6 +1628,7 @@ export function AssistantOrb({
   };
 
   function openOrb() {
+    if (!flow.start(dropStyle.patience)) return;
     setOpen(true);
     startVoice(turnsRef.current.length > 0);
   }
@@ -1533,13 +1649,48 @@ export function AssistantOrb({
     }).catch(() => undefined);
   }
 
-  function closeOrb() {
-    generation.current += 1;
+  function releaseSession() {
+    if (statusRef.current === "speaking" || holding.current) markPartial();
     ending.current = false;
+    clearTimeout(notForMeTimer.current);
+    clearTimeout(holdTimer.current);
     stopVoices();
     stopEars();
-    reflect();
-    disconnectNative();
+    if (typeof callAudio.current === "function") callAudio.current();
+    callAudio.current = null;
+    analyser.current?.disconnect();
+    analyser.current = null;
+    audio.current?.removeAttribute("src");
+    audio.current = null;
+    clipRouted.current = false;
+    const context = audioCtx.current;
+    audioCtx.current = null;
+    if (context && context.state !== "closed") void context.close();
+    voiceSession.current = null;
+    aiSaying.current = "";
+    outPeak.current = 0;
+    mergeNext.current = false;
+    pendingRef.current = null;
+    queued.current = null;
+    orientationOfferPending.current = false;
+    const peer = native.current;
+    peer?.close();
+    reflectRef.current();
+    native.current = null;
+  }
+  dispose.current = releaseSession;
+
+  function closeOrb() {
+    if (!flow.end(releaseSession)) return;
+    setOpen(false);
+    setVoicePath("");
+    setEarsOk(false);
+    setNotForMe(false);
+    setPending(null);
+    setError("");
+    setActivity("");
+    setTyped("");
+    setLinkOut(null);
     if (demoRef.current || introducing.current) {
       turnsRef.current = [];
       setTurns([]);
@@ -1551,7 +1702,6 @@ export function AssistantOrb({
     judging.current = null;
     checking.current = null;
     setStatus("idle");
-    setOpen(false);
     setTranscript(false);
     setViewer(null);
     setCustomizing(false);
@@ -1559,9 +1709,10 @@ export function AssistantOrb({
   }
 
   function restart() {
+    operations.current.clear();
     reflect();
     reflectedAt.current = 0;
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     queued.current = null;
     turnsRef.current = [];
@@ -1578,12 +1729,12 @@ export function AssistantOrb({
     setVoiceOn(next);
     voiceRef.current = next;
     ears.current?.setPaused(!next || mutedRef.current);
-    if (!next) { generation.current += 1; disconnectNative(); stopVoices(); stopEars(); setStatus("idle"); }
+    if (!next) { flow.invalidate(); disconnectNative(); stopVoices(); stopEars(); setStatus("idle"); }
     else startVoice(true, true);
   }
 
   function interrupt() {
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     listen();
   }
@@ -1601,7 +1752,7 @@ export function AssistantOrb({
       setMuted(false); mutedRef.current = false; ears.current?.setPaused(false);
       setVoiceOn(true); voiceRef.current = true;
     }
-    generation.current += 1;
+    flow.invalidate();
     stopVoices();
     listen();
   }
@@ -1632,18 +1783,32 @@ export function AssistantOrb({
     }
     // Push-to-talk for browsers without speech recognition (e.g. Firefox).
     if (recorder.current?.state === "recording") { recorder.current.stop(); return; }
+    const owner = flow.session;
+    const generation = flow.response;
+    let stream: MediaStream | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!flow.owns(owner, generation) || recorder.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      flow.mark("mic_ready", "Recorded");
       const chunks: Blob[] = [];
       const rec = new MediaRecorder(stream);
       rec.ondataavailable = (e) => chunks.push(e.data);
       rec.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
+        rec.stream.getTracks().forEach(track => track.stop());
+        if (recorder.current !== rec || !flow.owns(owner, generation)) return;
+        recorder.current = null;
+        flow.mark("mic_released");
         setStatus("thinking");
         const form = new FormData();
         form.set("audio", new Blob(chunks, { type: rec.mimeType }));
-        const response = await apiFetch("/api/stt", { method: "POST", body: form });
+        const response = await apiFetch("/api/stt", { method: "POST", body: form, signal: flow.signal }).catch(() => null);
+        if (!flow.owns(owner, generation)) return;
+        if (!response) { setError("Transcription unavailable. Try again."); setStatus("idle"); return; }
         const data = (await response.json()) as { text?: string; error?: string };
+        if (!flow.owns(owner, generation)) return;
         if (data.text) ask(data.text);
         else { setError(data.error || "I didn't catch that. Try again or type it."); setStatus("idle"); }
       };
@@ -1651,6 +1816,9 @@ export function AssistantOrb({
       rec.start();
       setStatus("recording");
     } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      if (!flow.owns(owner, generation)) return;
+      recorder.current = null;
       setError("Microphone access is blocked. Allow it in your browser, or type below.");
     }
   }
@@ -1673,14 +1841,10 @@ export function AssistantOrb({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  useEffect(() => () => {
-    generation.current += 1;
-    stopVoices();
-    native.current?.close();
-    ears.current?.stop();
-    if (typeof callAudio.current === "function") callAudio.current();
-    reflectRef.current();
-  }, [stopVoices]);
+  useEffect(() => () => { flow.end(dispose.current); }, [flow]);
+  useEffect(() => {
+    if (!open && flow.session > 0 && !flow.active) flow.mark("collapsed");
+  }, [flow, open]);
   // Leaving the site with the drop open still counts as the end of the conversation.
   useEffect(() => {
     const onHide = () => reflectRef.current();
@@ -1880,7 +2044,7 @@ export function AssistantOrb({
           )}
           {pending && (
             <div className="glass flex items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-ink shadow-xl">
-              <span className="text-xs text-ink/70">{(voicePath === "Live" || voicePath === "Realtime") ? pending.summary : pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say yes, or"}</span>
+              <span className="text-xs text-ink/70">{(voicePath === "Live" || voicePath === "Realtime") ? pending.summary : pending.destructive ? "Can't be undone · say \u201cconfirm\u201d, or" : "Say confirm, or"}</span>
               <button type="button" onClick={confirmTask} className="inline-flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-xs font-semibold text-white hover:bg-ink/90">
                 <Check className="size-3.5" /> Confirm
               </button>
@@ -2075,7 +2239,7 @@ export function AssistantOrb({
                   </button>
                 </div>
                 <p className="mt-2 text-[11px] text-ink/45">
-                  {voicePath === "Live" || voicePath === "Realtime" ? "Use the buttons above to approve or cancel." : pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or just say &ldquo;yes&rdquo; or &ldquo;cancel&rdquo;.</>}
+                  {voicePath === "Live" || voicePath === "Realtime" ? "Use the buttons above to approve or cancel." : pending.destructive ? <>This can&apos;t be undone. Say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</> : <>Or say &ldquo;confirm&rdquo; or &ldquo;cancel&rdquo;.</>}
                 </p>
               </div>
             )}
