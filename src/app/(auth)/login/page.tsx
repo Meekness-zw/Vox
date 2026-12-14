@@ -18,15 +18,12 @@ export default async function LoginPage({
   const { google, from } = await searchParams;
   return (
     <div>
-      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-cobalt">Welcome back</p>
-      <h1 className="text-3xl font-medium tracking-[-0.04em] sm:text-4xl">Sign in to Auvryx</h1>
-      <p className="mt-2 text-sm leading-6 text-ink/55 sm:text-base">
-        Pick up where you left off and get back to your business.
-      </p>
-      <div className="mt-5"><GoogleAuthNotice code={google} /></div>
-      <div className="mt-6">
-        <AuthForm mode="login" from={from} />
-      </div>
+      <h1>
+        Welcome <em>back.</em>
+      </h1>
+      <p className="account-intro">Sign in to your Auvryx workspace.</p>
+      <GoogleAuthNotice code={google} />
+      <AuthForm mode="login" from={from} />
       {!isDbEnabled && (
         <p className="mt-4 rounded-2xl border border-ink/10 bg-white/60 p-4 text-xs text-ink/60">
           Demo mode: sign in with <strong>demo@vox.ai</strong> /{" "}

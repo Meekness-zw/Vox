@@ -1,6 +1,6 @@
 import { SiteNav } from "@/components/marketing/site-nav";
 import { SiteFooter } from "@/components/marketing/site-footer";
-import { GlassBackdrop } from "@/components/glass-backdrop";
+import "./marketing.css";
 
 export default function MarketingLayout({
   children,
@@ -8,8 +8,7 @@ export default function MarketingLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative isolate flex min-h-screen flex-col overflow-x-clip bg-canvas">
-      <GlassBackdrop />
+    <div className="av-site relative isolate flex min-h-screen flex-col overflow-x-clip">
       <SiteNav />
       <main className="flex-1">{children}</main>
       <SiteFooter />

@@ -1,9 +1,10 @@
+import { AudioLines } from "lucide-react";
 export default function DashboardLoading() {
   return (
     <div className="min-h-[60vh] p-4 sm:p-6" role="status" aria-label="Loading dashboard">
       <span className="sr-only">Loading dashboard</span>
       <div className="mx-auto mb-6 flex max-w-6xl items-center gap-3">
-        <span className="liquid-loader" aria-hidden="true"><i /><i /><i /></span>
+        <AudioLines className="text-cobalt motion-safe:animate-pulse" aria-hidden="true" />
         <div className="space-y-2">
           <div className="h-5 w-36 animate-pulse motion-reduce:animate-none rounded-md bg-foreground/10" />
           <div className="h-3 w-56 max-w-[60vw] animate-pulse motion-reduce:animate-none rounded-md bg-foreground/5" />

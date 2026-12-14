@@ -1,5 +1,6 @@
 "use client";
 
+import { ParticleOrb } from "@/components/dashboard/particle-orb";
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, Circle, Droplet, SkipForward } from "lucide-react";
@@ -61,8 +62,7 @@ export function ClientFirstRun({
         </div>
         <div className="flex shrink-0 flex-col items-center gap-3 self-center lg:mr-4">
           <Link href={nextHref} aria-label={orientationStatus === "done" ? `Review and test ${agentName}` : `Click the drop to start orientation with ${agentName}`} className="group relative rounded-full p-3 outline-none focus-visible:ring-2 focus-visible:ring-signal">
-            <span className="drop-ripple" aria-hidden="true" />
-            <span className="water-drop transition-transform duration-300 group-hover:scale-105" data-state="idle" style={{ width: 92, height: 92 }} aria-hidden="true" />
+            <ParticleOrb size={92} />
           </Link>
           <Link href={nextHref} className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-white transition hover:bg-ink/85">
             {orientationStatus === "done" ? <CheckCircle2 className="size-4" /> : <Droplet className="size-4" />}{orientationStatus === "done" ? "Review and test" : "Start orientation"}<ArrowRight className="size-4" />

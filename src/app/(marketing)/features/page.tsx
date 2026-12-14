@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import {
+  Plus,
   Phone,
   MessageSquare,
   BookOpen,
@@ -187,6 +188,7 @@ const sections: {
     title: "Business Copilot",
     tier: "growth",
     groups: [
+      { name: "Delegated work", items: ["Multi-step assignments", "Owner controls and approvals", "Scheduled reminders and daily briefings", "Feedback on completed tasks"] },
       { name: "Bookkeeping", items: ["Income and expense records", "Cashbook", "Business analyses on request"] },
       { name: "Paperwork", items: ["Invoices", "Business documents", "Fill your AI's brief from a document you already have"] },
     ],
@@ -207,7 +209,7 @@ const sections: {
     groups: [
       { name: "Social inboxes", items: ["Instagram DMs", "Facebook Messenger", "On/off switch for each account", "Take over any chat"] },
       { name: "Inventory", items: ["Shopify", "Square and Lightspeed", "QuickBooks, Xero and Zoho", "Spreadsheets and CSV", "Stock answers and sales update stock"] },
-      { name: "Works alongside you", items: ["Learns how your business works", "Give it tasks, including recurring ones", "Phone your AI, or have it call you", "Asks before spending money or posting"] },
+      { name: "Works alongside you", items: ["Recurring assignments", "Phone your AI, or have it call you", "Asks before spending money or posting"] },
     ],
   },
 ];
@@ -215,59 +217,29 @@ const sections: {
 export default function FeaturesPage() {
   return (
     <>
-      <PageHero eyebrow="Features" title="Answers your customers. Helps run your business.">
-        Every plan gives you an AI that answers calls, chat, WhatsApp and SMS and
-        books appointments. From Growth up, the same AI becomes a Business AI:
-        it keeps your books, prepares invoices, plans your marketing and meets
-        with you about the business.
+      <PageHero eyebrow="Features" title={<>From first call to <em>follow-up.</em></>}>
+        Every plan covers calls, messages and bookings. Growth adds a private assistant for paperwork, marketing and day-to-day tasks.
       </PageHero>
-
-      <div className="mx-auto max-w-7xl space-y-3 px-3 py-3 sm:space-y-4 sm:px-4 sm:py-4">
-        {sections.map((section, i) => (
-          <section
-            key={section.title}
-            className="glass grid gap-6 rounded-[1.75rem] p-7 sm:p-10 lg:grid-cols-[18rem_1fr]"
-          >
-            <div className="flex items-start justify-between lg:flex-col lg:justify-start lg:gap-6">
-              <span className="flex size-14 items-center justify-center rounded-2xl bg-ink text-signal">
-                <section.icon className="size-6" />
-              </span>
-              <div className="text-right lg:text-left">
-                <span className="font-mono text-sm text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
-                <h2 className="text-3xl font-semibold tracking-[-0.02em]">{section.title}</h2>
-                <span
-                  className={
-                    section.tier === "every"
-                      ? "mt-2 inline-block rounded-full bg-white/70 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground"
-                      : section.tier === "growth"
-                        ? "mt-2 inline-block rounded-full bg-signal px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-signal-foreground"
-                        : "mt-2 inline-block rounded-full border border-dashed border-ink/30 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground"
-                  }
-                >
-                  {TIER_LABEL[section.tier]}
-                </span>
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {section.groups.map((g) => (
-                <div key={g.name} className="rounded-2xl border border-white/70 bg-white/45 p-6">
-                  <h3 className="font-mono text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground">
-                    {g.name}
-                  </h3>
-                  <ul className="mt-4 space-y-2.5 text-[15px]">
-                    {g.items.map((item) => (
-                      <li key={item} className="flex items-center gap-2.5">
-                        <span className="size-1.5 shrink-0 rounded-full bg-ink" />
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
+      <section className="av-wrap av-catalogue" aria-label="Feature directory">
+        {sections.map((section,i)=>(
+          <details key={section.title} open={i===0}>
+            <summary>
+              <section.icon aria-hidden="true"/>
+              <span>{section.title}</span>
+              <small>{TIER_LABEL[section.tier]}</small>
+              <Plus aria-hidden="true"/>
+            </summary>
+            <div>
+              {section.groups.map(group=>(
+                <div key={group.name}>
+                  <h2>{group.name}</h2>
+                  <ul>{group.items.map(item=><li key={item}>{item}</li>)}</ul>
                 </div>
               ))}
             </div>
-          </section>
+          </details>
         ))}
-      </div>
+      </section>
     </>
   );
 }

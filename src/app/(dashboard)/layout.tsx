@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { getSession } from "@/lib/auth/session-cookies";
 import { isVoxAdmin } from "@/lib/admin";
-import { GlassBackdrop } from "@/components/glass-backdrop";
+import "./workspace.css";
 import { workspaceHasBusinessAi } from "@/lib/entitlements";
 import { assistantModeFor } from "@/lib/assistant/access";
 import { AssistantOrb } from "@/components/dashboard/assistant-orb";
@@ -34,10 +34,9 @@ export default async function DashboardLayout({
     : undefined;
 
   return (
-    <div className="app-glass relative isolate flex min-h-screen bg-canvas">
-      <GlassBackdrop />
+    <div className="av-workspace av-identity relative isolate flex min-h-screen">
       <Sidebar user={{ name: session.name, email: session.email }} role={session.role} admin={isVoxAdmin(session.email)} supporting={Boolean(session.actingAsWorkspace)} businessAi={await workspaceHasBusinessAi(session.workspaceId, session.actingAsWorkspace ? undefined : session.email)} />
-      <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">
+      <div className="workspace-main flex min-w-0 flex-1 flex-col pb-20 lg:pb-3">
         {session.actingAsWorkspace && (
           <div role="status" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/70 bg-amber-50/95 px-4 py-3 text-amber-950 shadow-sm sm:mx-4 lg:ml-0">
             <div>

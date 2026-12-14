@@ -3,12 +3,14 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 export function StatCard({
+  icon,
   label,
   value,
   delta,
   suffix,
   invertDelta = false,
 }: {
+  icon?: React.ReactNode;
   label: string;
   value: string;
   delta?: number;
@@ -16,12 +18,16 @@ export function StatCard({
   /** when true, a negative delta is "good" (e.g. avg call duration) */
   invertDelta?: boolean;
 }) {
-  const positive = delta === undefined ? true : invertDelta ? delta < 0 : delta >= 0;
+  const positive =
+    delta === undefined ? true : invertDelta ? delta < 0 : delta >= 0;
   return (
-    <Card className="p-5">
-      <div className="text-sm text-muted-foreground">{label}</div>
-      <div className="mt-2 flex items-end justify-between">
-        <div className="text-2xl font-semibold tracking-tight">
+    <Card className="ws-stat">
+      <div className="ws-label">
+        {icon}
+        {label}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-1">
+        <div className="ws-number">
           {value}
           {suffix && (
             <span className="ml-1 text-base font-normal text-muted-foreground">
@@ -33,7 +39,7 @@ export function StatCard({
           <div
             className={cn(
               "flex items-center gap-0.5 text-xs font-medium",
-              positive ? "text-success" : "text-danger"
+              positive ? "text-success" : "text-danger",
             )}
           >
             {delta >= 0 ? (

@@ -28,8 +28,8 @@ export type DropStyle = {
 };
 
 export const DEFAULT_DROP: DropStyle = {
-  tint: "#8fcfff",
-  accent: "#c8f24a",
+  tint: "#356bff",
+  accent: "#b6e0ff",
   size: "medium",
   shimmer: 70,
   glow: 0,
@@ -43,6 +43,7 @@ export const DEFAULT_DROP: DropStyle = {
 };
 
 export const DROP_PRESETS: { name: string; tint: string; accent: string }[] = [
+  { name: "Cobalt", tint: DEFAULT_DROP.tint, accent: DEFAULT_DROP.accent },
   { name: "Water", tint: "#8fcfff", accent: "#c8f24a" },
   { name: "Ocean", tint: "#3b82f6", accent: "#22d3ee" },
   { name: "Lagoon", tint: "#2dd4bf", accent: "#a3e635" },
@@ -159,13 +160,11 @@ export function useSharedVoice(): string {
   return defaultId;
 }
 
-/** CSS variables the drop reads (see .water-drop in globals.css). */
+/** Colour accents around the voice controls. */
 export function dropVars(style: DropStyle): CSSProperties {
   return {
     "--drop-tint": style.tint,
     "--drop-accent": style.accent,
-    "--drop-shimmer": (style.shimmer / 70).toFixed(2),
-    "--drop-pace": style.motion === "calm" ? "1.6" : style.motion === "lively" ? "0.6" : "1",
   } as CSSProperties;
 }
 

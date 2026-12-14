@@ -23,8 +23,9 @@ export function Logo({
       <Image
         src="/05-ax-symbol-transparent.png"
         alt="Auvryx"
-        width={48}
-        height={32}
+        width={243}
+        height={147}
+        unoptimized
         priority
         className={cn("h-8 w-auto", inverted && "brightness-0 invert")}
       />

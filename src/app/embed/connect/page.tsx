@@ -1,3 +1,4 @@
+import { ParticleOrb } from "@/components/dashboard/particle-orb";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session-cookies";
 import { assistantContextFor } from "@/lib/assistant/access";
@@ -25,7 +26,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#0b1226] p-6 text-white">
       <div className="max-w-sm text-center">
-        <span className="water-drop mx-auto mb-6 size-16" />
+        <div className="mb-6 flex justify-center"><ParticleOrb size={64} /></div>
         {problem ? (
           <>
             <h1 className="text-lg font-semibold">Can&apos;t connect</h1>

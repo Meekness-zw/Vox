@@ -1,5 +1,6 @@
 "use client";
 
+import { ParticleOrb } from "@/components/dashboard/particle-orb";
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, MessageSquareText, Mic, MicOff, Palette, Phone, PhoneOff, Send, SkipForward } from "lucide-react";
 import { watchForCutIn } from "@/lib/voice/browser-cut-in";
@@ -93,7 +94,6 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
   const defaultVoiceId = useSharedVoice();
   const [customizing, setCustomizing] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
-  const drop = useRef<HTMLSpanElement>(null);
   const audioCtx = useRef<AudioContext | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   const statusRef = useRef<Status>("idle");
@@ -345,32 +345,6 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
 
   useEffect(() => () => { generation.current += 1; stopVoices(); }, [stopVoices]);
 
-  // Louder speech, bigger ripple.
-  useEffect(() => {
-    if (!live) return;
-    const samples = new Uint8Array(512);
-    let level = 0;
-    let frame = 0;
-    const tick = (time: number) => {
-      let target = 0;
-      if (statusRef.current === "speaking") {
-        const node = analyser.current;
-        if (node) {
-          node.getByteTimeDomainData(samples);
-          let sum = 0;
-          for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
-          target = Math.min(1, Math.sqrt(sum / samples.length) * 4.5);
-        }
-        if (target < 0.02) target = 0.25 + 0.2 * Math.sin(time / 110) * Math.sin(time / 47);
-      }
-      level += (target - level) * (target > level ? 0.45 : 0.12);
-      drop.current?.style.setProperty("--level", level.toFixed(3));
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [live]);
-
   const dropState = status === "recording" ? "listening" : status === "ended" ? "idle" : status;
   const pill = "inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
   const lightPill = cn(pill, "border border-black/10 bg-white/80 text-ink shadow-sm backdrop-blur hover:bg-white");
@@ -412,13 +386,7 @@ export function MeetingRoom({ report }: { report: MeetingReport }) {
             className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             style={{ width: 236, height: 236, ...dropGlow(dropStyle) }}
           >
-            {(!live || status === "speaking" || status === "listening" || status === "recording") && (
-              <>
-                <span className="drop-ripple" />
-                <span className="drop-ripple [animation-delay:1.2s]" />
-              </>
-            )}
-            <span ref={drop} className="water-drop" style={{ width: 200, height: 200 }} data-state={dropState} />
+            <ParticleOrb size={200} appearance={dropStyle} analyser={analyser} state={dropState} />
           </button>
 
           <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">

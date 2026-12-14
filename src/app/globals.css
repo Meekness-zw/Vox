@@ -586,116 +586,46 @@ body {
 }
 [id] { scroll-margin-top: 6rem; }
 
-/* ----------------------------------------------------------------------------
-   App glass: the dashboards and sign-in pages share the home page's feel. The
-   surface tokens are scoped to the app shell, so every card, panel, field and
-   table inside picks up frosted glass without each one being rewritten.
----------------------------------------------------------------------------- */
-.app-glass {
-  --radius: 1rem;
-  --background: rgb(255 255 255 / 0.55);
-  --card: rgb(255 255 255 / 0.62);
-  --popover: rgb(255 255 255 / 0.92);
-  --muted: rgb(255 255 255 / 0.55);
-  --accent: rgb(255 255 255 / 0.75);
-  --border: rgb(10 10 10 / 0.08);
-  --input: rgb(10 10 10 / 0.1);
-  --primary: var(--ink);
-  --ring: color-mix(in srgb, var(--cobalt) 55%, transparent);
-}
-
-.app-glass .bg-card,
-.app-glass .bg-background {
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
-  backdrop-filter: blur(20px) saturate(165%);
-}
-
-/* The dashboard AI: a clear drop of water. It refracts what is behind it,
-   wobbles gently like liquid, and pulses with the voice while the AI talks
-   (--level is set from the audio, 0 to 1). */
-:root {
-  /* The drop's look; each user can change these (see the orb's Customize). */
-  --drop-tint: #8fcfff;
-  --drop-accent: var(--signal);
-  --drop-shimmer: 1;
-  --drop-pace: 1;
-}
-@property --level {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 0;
-}
-.water-drop {
-  position: relative;
-  isolation: isolate;
+/* Particle canvas shared by the workspace, meeting room and embedded assistant. */
+.particle-orb {
   display: block;
+  flex: none;
   border-radius: 50%;
-  background:
-    radial-gradient(120% 90% at 50% 118%, rgb(255 255 255 / 0.32), transparent 48%),
-    radial-gradient(100% 100% at 50% 45%, color-mix(in srgb, var(--drop-tint) 10%, transparent) 45%, color-mix(in srgb, var(--drop-tint) 38%, transparent) 82%, rgb(255 255 255 / 0.55) 100%);
-  -webkit-backdrop-filter: blur(2.5px) saturate(185%) brightness(112%);
-  backdrop-filter: blur(2.5px) saturate(185%) brightness(112%);
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.55),
-    inset 0 -12px 20px -8px rgb(255 255 255 / 0.5),
-    inset 0 12px 24px -10px rgb(12 44 96 / 0.38),
-    inset 10px 0 18px -12px color-mix(in srgb, var(--drop-tint) 65%, transparent),
-    inset -10px 0 18px -12px color-mix(in srgb, var(--drop-accent) 45%, transparent),
-    0 18px 34px -16px rgb(10 30 70 / 0.5);
-  transform: scale(calc(1 + var(--level) * 0.14));
-  animation: drop-morph calc(8s * var(--drop-pace)) ease-in-out infinite;
-  will-change: transform, border-radius;
-}
-/* Light moving through the water. */
-.water-drop::before {
-  content: "";
-  position: absolute;
-  inset: 10%;
-  z-index: -1;
-  border-radius: inherit;
-  background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--drop-tint) 45%, transparent), transparent 28%,
-    color-mix(in srgb, var(--drop-accent) 35%, transparent), transparent 58%, color-mix(in srgb, var(--drop-tint) 30%, white 10%), transparent 82%);
-  filter: blur(9px);
-  opacity: calc((0.3 + var(--level) * 0.9) * var(--drop-shimmer));
-  animation: liquid-spin calc(10s * var(--drop-pace)) linear infinite;
-}
-/* The shine on the surface. */
-.water-drop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
   pointer-events: none;
-  background:
-    radial-gradient(26% 17% at 33% 23%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 100%),
-    radial-gradient(7% 5% at 69% 29%, rgb(255 255 255 / 0.85), transparent),
-    radial-gradient(42% 13% at 54% 87%, rgb(255 255 255 / 0.55), transparent 100%);
+  background: radial-gradient(circle at 42% 33%, #101935, #030610 76%);
+  box-shadow: inset 0 0 0 1px #ffffff24, 0 6px 22px #10267026;
 }
-.water-drop[data-state="thinking"] { animation-duration: calc(3.2s * var(--drop-pace)); }
-.water-drop[data-state="thinking"]::before { animation-duration: calc(3s * var(--drop-pace)); }
-.water-drop[data-state="speaking"] { animation-duration: calc(1.7s * var(--drop-pace)); }
-.water-drop[data-state="speaking"]::before { animation-duration: calc(2.2s * var(--drop-pace)); }
-.water-drop[data-state="listening"] { animation-duration: calc(4.5s * var(--drop-pace)); }
-@keyframes liquid-spin { to { transform: rotate(360deg); } }
-@keyframes drop-morph {
-  0%, 100% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
-  25% { border-radius: 53% 47% 51% 49% / 47% 53% 48% 52%; }
-  50% { border-radius: 47% 53% 46% 54% / 53% 48% 52% 47%; }
-  75% { border-radius: 52% 48% 54% 46% / 49% 52% 47% 53%; }
+.particle-orb:is([data-state="listening"],[data-state="recording"]) {
+  box-shadow: 0 0 0 3px white, 0 0 0 5px var(--drop-tint, #356bff), 0 6px 24px #184fff35;
 }
-/* Ripples spreading out from the drop while it listens or talks. */
-@keyframes drop-ripple {
-  from { transform: scale(0.9); opacity: 0.55; }
-  to { transform: scale(1.55); opacity: 0; }
+.particle-orb[data-state="speaking"] {
+  box-shadow: 0 0 28px color-mix(in srgb, var(--drop-tint, #356bff) 40%, transparent);
 }
-.drop-ripple {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--drop-tint) 55%, white);
-  animation: drop-ripple 2.4s ease-out infinite;
-  pointer-events: none;
+
+/* Shared typography and colour for the website, accounts and signed-in workspaces. */
+.av-identity, .av-site {
+  --av-blue: #194fed;
+  --av-mist: #ebebeb;
+  --av-black: #101113;
+  --av-grey: #51555e;
+  --muted-foreground: #525661;
+  --cobalt: var(--av-blue);
+  --signal: #bed1ff;
+  color:var(--av-black);
+  font-family:var(--font-geist-sans),Arial,sans-serif;
 }
-@media (prefers-reduced-motion: reduce) {
-  .water-drop, .water-drop::before, .drop-ripple { animation: none; }
+.av-identity :is(h1,h2,h3,h4) {font-family:inherit;font-weight:540;letter-spacing:-.035em}
+.av-identity :is(h1,h2) em {
+  font:italic 400 1.055em/1 Georgia,"Times New Roman",serif;
+  letter-spacing:-.052em;
+  color:var(--av-blue);
+}
+.av-identity .av-logo{align-items:center;display:inline-flex;width:fit-content}
+.av-identity .av-logo img{height:30px;width:auto}
+.av-identity .av-logo span{font-size:24px;font-weight:610;letter-spacing:-.06em;margin-left:5px}
+.av-identity :is(a,summary,button):focus-visible{outline:3px solid #618fff;outline-offset:3px}
+.av-identity button:enabled{cursor:pointer}
+@media(max-width:600px){
+  .av-identity .av-logo img{height:24px}
+  .av-identity .av-logo span{font-size:21px}
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { ParticleOrb } from "@/components/dashboard/particle-orb";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -327,7 +328,6 @@ export function AssistantOrb({
   /** The next voice token, fetched ahead so speech never waits for one. */
   const voiceSession = useRef<{ at: number; promise: Promise<VoiceSession | "unavailable" | null> } | null>(null);
   const liveAvailable = useRef(true);
-  const drop = useRef<HTMLSpanElement>(null);
   const statusRef = useRef<Status>("idle");
   /** Set when they say goodbye: close once the AI has finished speaking. */
   const ending = useRef(false);
@@ -1862,33 +1862,6 @@ export function AssistantOrb({
     window.parent.postMessage({ type: "auvryx-drop-size", width: w, height: h, side: dropStyle.side }, "*");
   }, [embedded, open, transcript, customizing, pending, linkOut, dropStyle]);
 
-  // The drop moves with the voice: louder speech, bigger ripple.
-  useEffect(() => {
-    if (!open) return;
-    const samples = new Uint8Array(512);
-    let level = 0;
-    let frame = 0;
-    const tick = (time: number) => {
-      let target = 0;
-      if (statusRef.current === "speaking") {
-        const node = analyser.current;
-        if (node) {
-          node.getByteTimeDomainData(samples);
-          let sum = 0;
-          for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
-          target = Math.min(1, Math.sqrt(sum / samples.length) * 4.5);
-        }
-        // The browser voice can't be measured: move as if talking.
-        if (target < 0.02 && !live.current) target = 0.25 + 0.2 * Math.sin(time / 110) * Math.sin(time / 47);
-      }
-      level += (target - level) * (target > level ? 0.45 : 0.12);
-      drop.current?.style.setProperty("--level", level.toFixed(3));
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
-
   const [floatSize, talkSize] = dropSizes(dropStyle);
   const vars = dropVars(dropStyle);
   const glow = dropGlow(dropStyle);
@@ -1916,13 +1889,7 @@ export function AssistantOrb({
           className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
           style={{ width: size + 24, height: size + 24, ...glow }}
         >
-          {(!open || status !== "idle") && (
-            <>
-              <span className="drop-ripple" />
-              <span className="drop-ripple [animation-delay:1.2s]" />
-            </>
-          )}
-          <span ref={drop} className="water-drop" style={{ width: size, height: size }} data-state={!open ? "idle" : status === "recording" ? "listening" : status} />
+          <ParticleOrb size={size} appearance={dropStyle} analyser={analyser} state={!open ? "idle" : status} />
         </button>
 
         {!open ? (
@@ -2016,8 +1983,7 @@ export function AssistantOrb({
             style={{ width: floatSize + 8, height: floatSize + 8, ...glow }}
             aria-hidden="true"
           >
-            <span className="drop-ripple" />
-            <span className="water-drop" style={{ width: floatSize, height: floatSize }} data-state="idle" />
+            <ParticleOrb size={floatSize} appearance={dropStyle} />
             {news.length > 0 && (
               <span className="absolute right-0 top-0 flex size-5 items-center justify-center rounded-full bg-ink text-[10px] font-bold text-white shadow" aria-label={`${news.length} update${news.length > 1 ? "s" : ""}`}>
                 {news.length}
@@ -2101,13 +2067,7 @@ export function AssistantOrb({
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
-              {status !== "idle" && (
-                <>
-                  <span className="drop-ripple" />
-                  <span className="drop-ripple [animation-delay:1.2s]" />
-                </>
-              )}
-              <span ref={drop} className="water-drop" style={{ width: talkSize, height: talkSize }} data-state={status === "recording" ? "listening" : status} />
+              <ParticleOrb size={talkSize} appearance={dropStyle} analyser={analyser} state={status} />
             </button>
           </div>
         </div>
@@ -2161,18 +2121,7 @@ export function AssistantOrb({
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: 132, height: 132, ...glow }}
             >
-              {(status === "listening" || status === "speaking" || status === "recording") && (
-                <>
-                  <span className="drop-ripple" />
-                  <span className="drop-ripple [animation-delay:1.2s]" />
-                </>
-              )}
-              <span
-                ref={drop}
-                className="water-drop"
-                style={{ width: 112, height: 112 }}
-                data-state={status === "recording" ? "listening" : status === "idle" ? "idle" : status}
-              />
+              <ParticleOrb size={112} appearance={dropStyle} analyser={analyser} state={status} />
             </button>
             <p className="mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">
               {voicePath && <span>{voicePath} · </span>}

@@ -24,7 +24,12 @@ export default async function Tasks({
   const s = await requireSession();
   if (!isDbEnabled || s.actingAsWorkspace)
     return (
-      <p className="p-8">Use your own connected dashboard to manage tasks.</p>
+      <>
+        <Topbar title="Tasks & permissions" />
+        <div className="p-4 sm:p-6">
+          <Card className="p-6">Use your own connected dashboard to manage tasks.</Card>
+        </div>
+      </>
     );
   const platform = isVoxAdmin(s.email);
   const owner = s.role === "Owner" || platform;

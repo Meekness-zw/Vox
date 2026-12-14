@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import { PricingCards } from "@/components/marketing/pricing-cards";
 import { PageHero } from "@/components/marketing/page-hero";
@@ -21,7 +22,7 @@ const faqs = [
   },
   {
     q: "What is the difference between Starter and Growth?",
-    a: "Starter looks after your customers: it answers calls, website chat, WhatsApp and SMS, and books appointments. Growth adds the Business AI, which helps run the business behind them: a meeting room where you talk through the day with your AI, bookkeeping, invoices and documents, and Growth Studio for planning and publishing social media. Instagram and Messenger inboxes, inventory sync, tasks and phone calls with your AI are being added to Growth and above.",
+    a: "Starter answers calls and messages and books appointments. Growth adds a private Business AI with delegated tasks, reminders, bookkeeping, invoices and a meeting room. Growth Studio helps you plan and publish social posts.",
   },
   {
     q: "Do all plans include SMS and appointment booking?",
@@ -40,32 +41,36 @@ const faqs = [
 export default function PricingPage() {
   return (
     <>
-      <PageHero eyebrow="Pricing" title="Pricing that scales with you">
-        Starter answers your calls, chat and SMS and books appointments. From
-        Growth up, it becomes a Business AI that helps run the business with
-        you: bookkeeping, invoices, marketing and a meeting room with your AI.
+      <PageHero
+        eyebrow="Pricing"
+        title={
+          <>
+            A plan for <em>your business.</em>
+          </>
+        }
+      >
+        Start with calls, messages and bookings. Add a private Business AI when
+        you need help with tasks, invoices and marketing.
       </PageHero>
 
-      <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+      <div className="av-wrap av-plan-grid">
         <PricingCards />
       </div>
 
-      <section className="mx-auto max-w-7xl px-3 pb-3 sm:px-4 sm:pb-4">
-        <div className="glass grid gap-10 rounded-[1.75rem] p-8 sm:p-12 lg:grid-cols-[1fr_1.6fr]">
-          <h2 className="text-4xl font-semibold leading-[1.06] tracking-[-0.025em] sm:text-5xl">
-            Frequently asked questions
-          </h2>
-          <dl className="divide-y divide-border">
-            {faqs.map((f, i) => (
-              <div key={f.q} className="grid grid-cols-[2.5rem_1fr] py-6 first:pt-0">
-                <span className="font-mono text-sm text-muted-foreground">0{i + 1}</span>
-                <div>
-                  <dt className="text-lg font-semibold tracking-tight">{f.q}</dt>
-                  <dd className="mt-2 text-base leading-7 text-muted-foreground">{f.a}</dd>
-                </div>
-              </div>
-            ))}
-          </dl>
+      <section className="av-wrap av-questions">
+        <h2>
+          Frequently asked <em>questions.</em>
+        </h2>
+        <div>
+          {faqs.map((f) => (
+            <details key={f.q}>
+              <summary>
+                {f.q}
+                <Plus aria-hidden="true" />
+              </summary>
+              <p>{f.a}</p>
+            </details>
+          ))}
         </div>
       </section>
     </>

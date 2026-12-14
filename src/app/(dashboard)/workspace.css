@@ -1,0 +1,339 @@
+.av-workspace {
+  --card: #fff;
+  --background: #f6f7fa;
+  --muted: #f2f4f7;
+  --border: #e2e5eb;
+  --input: #d4d8e1;
+  --accent: #eaf0ff;
+  --accent-foreground: #143fab;
+  --primary: var(--av-blue);
+  --primary-foreground: white;
+  --ring: var(--av-blue);
+  --ink: var(--av-black);
+  --foreground: var(--ink);
+  --card-foreground: var(--ink);
+  --chart-grid: #e5e8ee;
+  background: var(--background);
+  accent-color: var(--av-blue);
+}
+.ws-rail {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  width: 246px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  flex-direction: column;
+  background: white;
+  border-right: 1px solid var(--border);
+}
+.ws-brand,
+.ws-bar,
+.ws-user,
+.ws-request,
+.ws-item,
+.ws-label {
+  display: flex;
+  align-items: center;
+}
+.ws-brand,
+.ws-bar {
+  height: 74px;
+  padding: 0 24px;
+  flex-shrink: 0;
+  justify-content: space-between;
+}
+.ws-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+  background: #fffffff5;
+  backdrop-filter: blur(12px);
+}
+.ws-bar h1 {
+  font-size: 24px;
+}
+.ws-links {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 15px 22px;
+  scrollbar-width: thin;
+  scrollbar-color: #dce0ea transparent;
+}
+.ws-links p {
+  margin: 23px 13px 7px;
+  font:
+    500 10px/1.5 var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #626979;
+}
+.ws-item,
+.ws-request {
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  gap: 11px;
+  padding: 9px 13px;
+  min-height: 39px;
+  border-radius: 11px;
+  color: #3d4350;
+  font-weight: 470;
+}
+.ws-item:hover {
+  background: var(--muted);
+}
+.ws-item[aria-current],
+.ws-user span {
+  background: var(--accent);
+  color: #1544d5;
+  font-weight: 580;
+}
+.ws-request {
+  border-radius: 40px;
+  background: var(--av-blue);
+  justify-content: center;
+  color: white;
+  min-height: 43px;
+  font-weight: 550;
+}
+.ws-request:hover {
+  background: #103ed1;
+}
+.ws-user {
+  gap: 9px;
+  padding: 17px 12px 17px 19px;
+  border-top: 1px solid var(--border);
+}
+.ws-user span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 100%;
+  font-size: 13px;
+}
+.ws-menu {
+  margin: 0 0 0 auto;
+  max-height: none;
+  max-width: 94vw;
+  outline: 0;
+}
+.ws-menu::backdrop {
+  background: #080e2266;
+}
+.ws-menu .ws-rail {
+  display: flex;
+  width: min(340px, 94vw);
+}
+.ws-menu .ws-item {
+  min-height: 46px;
+}
+body:has(.ws-menu[open]) {
+  overflow: hidden;
+}
+.ws-welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ws-welcome h2 {
+  font-size: clamp(38px, 3.75vw, 72px);
+  line-height: 1.1;
+  letter-spacing: -0.06em;
+  overflow-wrap: anywhere;
+  padding: 0.18em 0;
+}
+.ws-welcome .av-ribbon {
+  width: 40%;
+  height: clamp(72px, 6vw, 106px);
+  flex-shrink: 0;
+}
+.workspace-main .glass,
+.workspace-main .glass-dark,
+.workspace-main :is(.liquid-glass, .liquid-glass-dark, .liquid-glass-lime) {
+  background: white;
+  border: 1px solid var(--border);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.workspace-main .glass-dark {
+  background: var(--ink);
+  color: white;
+  border-color: transparent;
+}
+.workspace-main :is(.liquid-glass, .liquid-glass-dark, .liquid-glass-lime) {
+  font-weight: 520;
+  transition:
+    background-color 0.18s,
+    border-color 0.18s;
+}
+.workspace-main
+  :is(.liquid-glass, .liquid-glass-dark, .liquid-glass-lime)::before,
+.workspace-main
+  :is(.liquid-glass, .liquid-glass-dark, .liquid-glass-lime)::after,
+.workspace-main .liquid-pool {
+  display: none;
+}
+.workspace-main .liquid-glass:hover {
+  background: var(--muted);
+  border-color: #bcc2ce;
+}
+.workspace-main :is(.liquid-glass-dark, .liquid-glass-lime) {
+  color: white;
+  background: var(--av-blue);
+  border-color: transparent;
+}
+.workspace-main :is(.liquid-glass-dark, .liquid-glass-lime):hover {
+  background: #123ecc;
+}
+.workspace-main
+  :is(input, textarea, select):not(
+    [type="hidden"],
+    [type="checkbox"],
+    [type="radio"],
+    [type="range"],
+    [type="file"],
+    [type="color"],
+    #conversation-search
+  ) {
+  background-color: white;
+  border-color: var(--input);
+  border-radius: 11px;
+}
+.workspace-main
+  :is(input, textarea, select):not(#conversation-search):focus-visible {
+  outline: 2px solid var(--av-blue);
+  outline-offset: 1px;
+}
+.workspace-main th {
+  color: var(--muted-foreground);
+  font-weight: 520;
+}
+.workspace-main h3 {
+  letter-spacing: -0.025em;
+  font-weight: 580;
+}
+.ws-stat {
+  padding: clamp(15px, 1.45vw, 26px);
+  min-width: 0;
+}
+.ws-label {
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  color: var(--muted-foreground);
+  gap: 8px;
+}
+.ws-label svg {
+  color: var(--av-blue);
+  flex-shrink: 0;
+}
+.ws-number {
+  font-size: clamp(26px, 2.45vw, 44px);
+  line-height: 1.15;
+  font-weight: 540;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+.ws-metrics .ws-stat:first-child {
+  background: var(--av-blue);
+  border-color: transparent;
+  color: white;
+}
+.ws-metrics
+  .ws-stat:first-child
+  :is(.ws-label, svg, .text-success, .text-danger) {
+  color: white;
+}
+@media (max-width: 1023px) {
+  .ws-dock {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 45;
+    background: white;
+    border-top: 1px solid var(--border);
+    padding: 5px 0 max(5px, env(safe-area-inset-bottom));
+  }
+  .ws-dock > * {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 54px;
+    font-size: 11px;
+    font-weight: 520;
+    color: var(--muted-foreground);
+  }
+  .ws-dock [aria-current] {
+    color: var(--av-blue);
+  }
+  .workspace-main {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 639px) {
+  .ws-bar {
+    height: 64px;
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .ws-bar h1 {
+    font-size: 20px;
+  }
+  .ws-welcome {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .ws-welcome h2 {
+    font-size: clamp(32px, 9vw, 44px);
+  }
+  .ws-welcome .av-ribbon {
+    height: 51px;
+    width: 100%;
+    margin-bottom: -12px;
+  }
+  .ws-label {
+    font-size: 12px;
+    line-height: 1.25;
+    min-height: 30px;
+    gap: 6px;
+  }
+  .ws-label svg {
+    width: 15px;
+  }
+  .ws-stat {
+    padding: 13px;
+  }
+  .ws-number {
+    font-size: 24px;
+  }
+  .workspace-main :is(input, textarea, select) {
+    font-size: 16px;
+  }
+}
+
+/* Let the conversation preview truncate inside its grid track on phones. */
+.workspace-main .grid > .glass {
+  min-width: 0;
+}
+
+/* Recharts can retain the previous path length after a resize. Use a
+   repeating dash so the series always reaches the final data point. */
+.workspace-main .recharts-line-curve[stroke-dasharray] {
+  stroke-dasharray: 5 4;
+}
+
+/* Keep the history link next to its heading, away from the floating assistant. */
+.workspace-main .glass > .flex-row:has(> a[href="/dashboard/conversations"]) {
+  justify-content: flex-start;
+}

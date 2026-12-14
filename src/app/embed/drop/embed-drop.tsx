@@ -1,5 +1,6 @@
 "use client";
 
+import { ParticleOrb } from "@/components/dashboard/particle-orb";
 import { useEffect, useState } from "react";
 import { AssistantOrb } from "@/components/dashboard/assistant-orb";
 import { apiFetch, setDropToken } from "@/lib/assistant/client-auth";
@@ -82,8 +83,7 @@ export function EmbedDrop({ embedKey }: { embedKey: string }) {
         aria-label="Sign in to your Auvryx AI"
         className="relative flex size-[72px] items-center justify-center"
       >
-        <span className="drop-ripple" />
-        <span className="water-drop size-14" data-state="idle" />
+        <ParticleOrb size={56} />
       </button>
     </div>
   );

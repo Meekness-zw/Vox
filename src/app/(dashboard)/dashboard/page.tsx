@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Phone, MessageSquare, AtSign, MessageCircle } from "lucide-react";
+import { VoiceRibbon } from "@/components/marketing/hero-photo";
+import { PhoneIncoming, TrendingUp, CalendarCheck, Timer, Phone, MessageSquare, AtSign, MessageCircle } from "lucide-react";
 import { Topbar } from "@/components/dashboard/topbar";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { SystemStatus } from "@/components/dashboard/system-status";
@@ -39,11 +40,18 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const orientation = onboardingAgent && session
     ? await getOrientation(onboardingAgent.id, session.workspaceId)
     : undefined;
-  const { kpis, volume, outcomes } = analytics;
+  const { kpis, volume } = analytics;
+  const colors = ["#194fed", "#171e32", "#779cff", "#aeb8cc"];
+  const outcomes = analytics.outcomes.map((item,i)=>({...item, color:colors[i] ?? item.color}));
+  const firstName = session?.name?.trim().split(/\s+/)[0];
   return (
     <>
       <Topbar title="Overview" />
       <div className="space-y-6 p-4 sm:p-6">
+        <div className="ws-welcome">
+          <h2>Welcome {firstName ? <>back, <em>{firstName}.</em></> : <em>back.</em>}</h2>
+          <VoiceRibbon />
+        </div>
         {onboardingAgent && orientation && (
           <ClientFirstRun
             agentId={onboardingAgent.id}
@@ -53,23 +61,27 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           />
         )}
         {/* KPI row */}
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="ws-metrics grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
+            icon={<PhoneIncoming size={17}/>}
             label="Calls answered"
             value={formatNumber(kpis.callsAnswered)}
             delta={kpis.callsAnsweredDelta}
           />
           <StatCard
+            icon={<TrendingUp size={17}/>}
             label="Conversion rate"
             value={`${kpis.conversionRate}%`}
             delta={kpis.conversionDelta}
           />
           <StatCard
+            icon={<CalendarCheck size={17}/>}
             label="Appointments booked"
             value={formatNumber(kpis.appointmentsBooked)}
             delta={kpis.appointmentsDelta}
           />
           <StatCard
+            icon={<Timer size={17}/>}
             label="Avg. call duration"
             value={`${Math.floor(kpis.avgDurationSec / 60)}m ${kpis.avgDurationSec % 60}s`}
             delta={kpis.avgDurationDelta}
@@ -80,7 +92,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Volume chart */}
           <Card className="lg:col-span-2">
-            <CardHeader className="flex-row items-center justify-between">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
               <div>
                 <CardTitle>Conversation volume</CardTitle>
                 <p className="text-sm text-muted-foreground">Last 14 days</p>
@@ -147,7 +159,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           </div>
 
           <Card className="lg:col-span-2">
-            <CardHeader className="flex-row items-center justify-between">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
               <CardTitle>Recent conversations</CardTitle>
               <Link
                 href="/dashboard/conversations"

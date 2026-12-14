@@ -42,13 +42,13 @@ const columns = [
 
 export function SiteFooter() {
   return (
-    <footer className="mx-auto w-full max-w-7xl px-3 pb-3 pt-3 sm:px-4 sm:pb-4">
-      <div className="glass-dark relative overflow-hidden rounded-[2rem] text-white">
-        <div className="grid grid-cols-2 gap-10 px-8 pb-10 pt-14 sm:px-12 md:grid-cols-5">
-          <div className="col-span-2 md:col-span-1">
-            <Logo inverted />
+    <footer className="av-footer">
+      <div className="av-wrap">
+        <div className="av-footer-grid">
+          <div>
+            <Logo inverted className="av-logo" />
             <p className="mt-4 max-w-xs text-base leading-7 text-white/55">
-              An AI that answers every customer, 24/7, and helps run the business behind them.
+              Your AI receptionist and business assistant.
             </p>
           </div>
           {columns.map((col) => (
@@ -72,8 +72,8 @@ export function SiteFooter() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-8 py-6 text-sm text-white/45 sm:px-12">
-          <span>© {new Date().getFullYear()} Auvryx AI. Answers your customers, helps run your business.</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 py-6 text-sm av-fineprint">
+          <span>© {new Date().getFullYear()} Auvryx AI.</span>
           <span>English · Shona</span>
         </div>
       </div>

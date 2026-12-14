@@ -1,67 +1,77 @@
+"use client";
+
 import Link from "next/link";
-import { Menu } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { ArrowUpRight, Menu, X } from "lucide-react";
 import { Logo } from "@/components/logo";
-import { cn } from "@/lib/utils";
 
 const links = [
-  { href: "/", label: "Home" },
   { href: "/features", label: "Features" },
   { href: "/#business-ai", label: "Business AI" },
+  { href: "/#how-it-works", label: "How it works" },
   { href: "/pricing", label: "Pricing" },
 ];
 
-const pill =
-  "inline-flex h-10 items-center rounded-full px-5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt";
-
 export function SiteNav() {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const outside = (event: Event) => {
+      if (menu.current?.open && !menu.current.contains(event.target as Node))
+        menu.current.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && menu.current?.open) {
+        menu.current.open = false;
+        menu.current.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
   return (
-    <header className="sticky top-0 z-40 bg-transparent">
-      <div className="mx-auto flex h-[5.5rem] max-w-[120rem] items-center justify-between px-5 sm:h-[6.5rem] sm:px-8">
-        <Logo />
-        <nav aria-label="Primary navigation" className="glass hidden items-center gap-10 rounded-full px-8 py-3 md:flex">
+    <header className="av-nav">
+      <div className="av-wrap">
+        <Logo className="av-logo" />
+        <nav aria-label="Primary navigation">
           {links.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="text-[17px] font-medium text-ink transition-colors hover:text-cobalt focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
-            >
+            <Link key={l.href} href={l.href}>
               {l.label}
             </Link>
           ))}
         </nav>
-        <div className="hidden items-center gap-2 sm:flex">
-          <Link href="/login" className={cn(pill, "liquid-glass-dark")}>
-            Login
+        <div className="av-actions">
+          <Link href="/login">Log in</Link>
+          <Link href="/signup" className="av-button av-ink">
+            Get started <ArrowUpRight />
           </Link>
-          <Link href="/signup" className={cn(pill, "liquid-glass")}>
-            Register
-          </Link>
+          <details ref={menu}>
+            <summary aria-label="Toggle navigation">
+              <Menu />
+              <X />
+            </summary>
+            <nav
+              aria-label="Mobile navigation"
+              onClick={() => {
+                if (menu.current) menu.current.open = false;
+              }}
+            >
+              <Link href="/">Home</Link>
+              {links.map((l) => (
+                <Link key={l.href} href={l.href}>
+                  {l.label}
+                </Link>
+              ))}
+              <Link href="/demo">Live demo</Link>
+              <Link href="/login">Log in</Link>
+            </nav>
+          </details>
         </div>
-        <details className="group relative sm:hidden">
-          <summary
-            className="liquid-glass flex size-11 cursor-pointer list-none items-center justify-center rounded-full [&::-webkit-details-marker]:hidden"
-            aria-label="Open navigation"
-          >
-            <Menu className="size-5" />
-          </summary>
-          <nav
-            aria-label="Mobile navigation"
-            className="glass absolute right-0 top-13 z-50 w-64 space-y-1 rounded-2xl p-3"
-          >
-            {links.map((link) => (
-              <Link key={link.href} href={link.href} className="block rounded-lg px-3 py-3 text-base font-medium hover:bg-muted">
-                {link.label}
-              </Link>
-            ))}
-            <div className="my-2 border-t" />
-            <Link href="/login" className={cn(pill, "liquid-glass-dark w-full justify-center")}>
-              Login
-            </Link>
-            <Link href="/signup" className={cn(pill, "liquid-glass mt-2 w-full justify-center")}>
-              Register
-            </Link>
-          </nav>
-        </details>
       </div>
     </header>
   );

@@ -1,55 +1,50 @@
 import Image from "next/image";
-import { cn } from "@/lib/utils";
 
-/** The non-interactive VR portrait and its floating feature labels. */
-export function HeroPhoto() {
+/** A ribbon of closely spaced paths, drawn in the same coordinate space as the portrait. */
+export function VoiceRibbon() {
   return (
-    <div
-      className={cn(
-        "relative mx-auto mt-2 aspect-square w-full max-w-md overflow-hidden rounded-[1.5rem]",
-        "lg:absolute lg:inset-y-0 lg:right-0 lg:mt-0 lg:aspect-auto lg:w-[56%] lg:max-w-none lg:overflow-visible lg:rounded-none"
-      )}
+    <svg
+      aria-hidden="true"
+      className="av-ribbon"
+      viewBox="0 0 900 240"
+      preserveAspectRatio="none"
+      fill="none"
     >
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 lg:-top-[30%]"
-      >
-        <Image
-          src="/vr-woman-original.webp"
-          alt=""
-          fill
-          priority
-          sizes="(min-width: 1024px) 56vw, 100vw"
-          className="object-cover object-[50%_20%]"
-        />
-      </div>
-
-      <PinnedPill className="left-[8%] top-[30%] lg:left-[18%] lg:top-[28%]" side="right">
-        Answers every call
-      </PinnedPill>
-      <PinnedPill className="right-[6%] top-[62%] lg:right-[8%] lg:top-[58%]" side="left">
-        Books appointments
-      </PinnedPill>
-    </div>
+      <defs>
+        <linearGradient id="voice-ink">
+          <stop stopColor="#215bff" stopOpacity="0" />
+          <stop offset=".17" stopColor="#1553ff" />
+          <stop offset=".55" stopColor="#517eff" />
+          <stop offset="1" stopColor="#124fff" />
+        </linearGradient>
+      </defs>
+      <g stroke="url(#voice-ink)" strokeWidth="1.35">
+        {Array.from({ length: 36 }, (_, i) => {
+          const t = i / 35;
+          return (
+            <path
+              key={i}
+              d={`M-5 145 C130 ${155 - 110 * t} 168 ${186 + 66 * t} 281 137 S423 ${25 + 220 * t} 501 ${118 + 11 * t} S640 ${209 - 286 * t} 745 85 S860 ${172 + 98 * t} 940 ${105 - 82 * t}`}
+            />
+          );
+        })}
+      </g>
+    </svg>
   );
 }
 
-/** A frosted glass label with a small marker beside the portrait. */
-function PinnedPill({
-  className,
-  side,
-  children,
-}: {
-  className?: string;
-  side: "left" | "right";
-  children: React.ReactNode;
-}) {
+export function HeroPhoto() {
   return (
-    <div className={cn("pointer-events-none absolute z-20 flex items-center", side === "left" && "flex-row-reverse", className)}>
-      <span className="whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3.5 py-1.5 text-sm text-ink shadow-[0_6px_18px_rgba(0,0,0,0.2)] backdrop-blur-xl">
-        {children}
-      </span>
-      <span className="size-2 rounded-full border-2 border-white/90 bg-white/55 shadow" />
+    <div className="av-art" aria-hidden="true">
+      <Image
+        src="/auvryx-voice.webp"
+        alt=""
+        width={1254}
+        height={1254}
+        priority
+        unoptimized
+      />
+      <VoiceRibbon />
     </div>
   );
 }
