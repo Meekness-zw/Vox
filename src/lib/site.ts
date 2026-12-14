@@ -2,9 +2,11 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://www.auvryx.co.zw").replace(/\/$/, "");
 
 export const SITE_DESCRIPTION =
-  "Auvryx is an AI receptionist that answers your calls, website chat, WhatsApp and SMS 24/7, books appointments and follows up. From Growth up it becomes a Business AI: bookkeeping, invoices, marketing and meetings with your AI.";
+  "Auvryx helps you run your business with AI. Support customers day and night, delegate tasks, review cash flow and plan marketing with your own AI assistant.";
 
 export const SITE_KEYWORDS = [
+  "AI business assistant",
+  "AI task delegation",
   "AI receptionist",
   "AI phone answering",
   "AI voice agent",

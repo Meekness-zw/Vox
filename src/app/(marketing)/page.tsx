@@ -80,21 +80,20 @@ export default function LandingPage() {
         <div className="av-wrap">
           <div className="av-headline">
             <p className="av-label">
-              <AudioLines aria-hidden="true" /> AI receptionist &amp; business
-              assistant
+              <AudioLines aria-hidden="true" /> AI for your business
             </p>
             <h1>
-              Every call,
+              Your AI
               <br />
-              <em>answered.</em>
+              <em>right hand.</em>
             </h1>
             <p className="av-intro">
-              Auvryx answers calls, replies to messages and books appointments
-              for your business, day or night.
+              Talk through your numbers, delegate tasks and look after
+              customers. Auvryx helps you run the day, with you in control.
             </p>
             <div className="av-buttons">
               <Link href="/demo" className="av-button av-primary">
-                <AudioLines /> Try live demo
+                <AudioLines /> Try Auvryx AI
               </Link>
               <Link href="/signup" className="av-button av-outline">
                 Get started <ArrowUpRight />
@@ -118,6 +117,45 @@ export default function LandingPage() {
               {mark.name}
             </span>
           ))}
+        </div>
+      </section>
+      <section id="business-ai" className="av-business">
+        <div className="av-wrap av-section av-split">
+          <div>
+            <p className="av-label">
+              <Sparkles /> Business AI · Growth and above
+            </p>
+            <h2>
+              Talk it through.
+              <br />
+              <em>Hand it over.</em>
+            </h2>
+            <p className="av-copy">
+              Start a meeting with your AI to review bookings and cash flow. Ask
+              it to prepare a quote, draft a post or remind you to follow up.
+              You decide which tasks need your approval.
+            </p>
+            <Link href="/pricing" className="av-link">
+              Compare plans <ArrowRight />
+            </Link>
+          </div>
+          <div className="av-sample">
+            <p className="av-label">Example assignment</p>
+            <blockquote>
+              “Book a consultation for Friday and prepare the invoice.”
+            </blockquote>
+            <div>
+              <CalendarCheck />
+              Consultation booked <CircleCheck />
+            </div>
+            <div>
+              <ReceiptText />
+              Invoice ready for review <Clock3 />
+            </div>
+            <small>
+              <LockKeyhole /> Invoices require your approval in this example.
+            </small>
+          </div>
         </div>
       </section>
       <section className="av-wrap av-section av-split">
@@ -145,46 +183,7 @@ export default function LandingPage() {
         </div>
         <div>
           <ChannelPreview />
-          <p className="av-note">Sample conversations for a dental clinic</p>
-        </div>
-      </section>
-      <section id="business-ai" className="av-business">
-        <div className="av-wrap av-section av-split">
-          <div>
-            <p className="av-label">
-              <Sparkles /> Business AI · Growth and above
-            </p>
-            <h2>
-              After the call,
-              <br />
-              <em>work continues.</em>
-            </h2>
-            <p className="av-copy">
-              Ask your private assistant to prepare a quote, check your cashbook
-              or brief you on tomorrow’s bookings. You choose what it can handle
-              and when it needs your approval.
-            </p>
-            <Link href="/pricing" className="av-link">
-              Compare plans <ArrowRight />
-            </Link>
-          </div>
-          <div className="av-sample">
-            <p className="av-label">Example assignment</p>
-            <blockquote>
-              “Book a consultation for Friday and prepare the invoice.”
-            </blockquote>
-            <div>
-              <CalendarCheck />
-              Consultation booked <CircleCheck />
-            </div>
-            <div>
-              <ReceiptText />
-              Invoice ready for review <Clock3 />
-            </div>
-            <small>
-              <LockKeyhole /> Invoices require your approval in this example.
-            </small>
-          </div>
+          <p className="av-note">Examples from a service business</p>
         </div>
       </section>
       <section id="how-it-works" className="av-wrap av-section">
@@ -200,11 +199,11 @@ export default function LandingPage() {
             ],
             [
               "Set the ground rules",
-              "Choose a voice and tone, set business hours and decide when a person should take over.",
+              "Choose a voice and tone. Decide what your AI can do on its own and what needs your approval.",
             ],
             [
               "Connect and go live",
-              "Connect your number, messaging channels and calendar. Follow conversations and bookings from your dashboard.",
+              "Connect your channels and calendar. Review conversations, track assignments and meet with your AI on Growth and above.",
             ],
           ].map(([title, copy], i) => (
             <li key={title}>
@@ -231,7 +230,7 @@ export default function LandingPage() {
       </section>
       <section className="av-wrap av-section av-end">
         <h2>
-          Ready to say <em>hello?</em>
+          What would you <em>delegate?</em>
         </h2>
         <Link href="/demo" className="av-button av-primary">
           Talk to Auvryx <AudioLines />

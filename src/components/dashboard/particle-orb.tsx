@@ -7,6 +7,7 @@ type OrbProps = {
   size: number;
   state?: "idle" | "thinking" | "listening" | "recording" | "speaking";
   appearance?: Pick<DropStyle, "tint" | "accent" | "motion" | "shimmer">;
+  remoteMeter?: RefObject<AnalyserNode | null>;
   analyser?: RefObject<AnalyserNode | null>;
 };
 
@@ -15,6 +16,7 @@ export function ParticleOrb({
   state = "idle",
   appearance,
   analyser,
+  remoteMeter,
 }: OrbProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const phase = useRef(0);
@@ -63,7 +65,7 @@ export function ParticleOrb({
     glow.addColorStop(1, tint + "00");
 
     function amplitude() {
-      const node = analyser?.current;
+      const node = remoteMeter?.current ?? analyser?.current;
       if (!node) return 0;
       node.getByteTimeDomainData(samples);
       let sum = 0;
@@ -161,7 +163,7 @@ export function ParticleOrb({
       document.removeEventListener("visibilitychange", refresh);
       reduce.removeEventListener("change", refresh);
     };
-  }, [size, state, analyser, tint, accent, motion, shimmer]);
+  }, [size, state, analyser, remoteMeter, tint, accent, motion, shimmer]);
 
   return (
     <canvas

@@ -18,13 +18,15 @@ export function watchForCutIn(options: {
   interrupt: () => void;
   interim: (text: string) => void;
   finish: (text: string) => void;
+  unavailable?: () => void;
+  patient?: boolean;
 }) {
   const browser = window as unknown as {
     SpeechRecognition?: new () => Recognition;
     webkitSpeechRecognition?: new () => Recognition;
   };
   const Ctor = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-  if (!Ctor) return () => {};
+  if (!Ctor) { options.unavailable?.(); return () => {}; }
   const rec = new Ctor();
   rec.lang = "en-US";
   rec.continuous = true;
@@ -65,20 +67,20 @@ export function watchForCutIn(options: {
     latest = text;
     options.interim(text);
     clearTimeout(timer);
-    timer = setTimeout(finish, turnDelay(text));
+    timer = setTimeout(finish, turnDelay(text, options.patient ? "patient" : "natural"));
   };
   rec.onerror = event => {
-    if (event.error !== "no-speech" && !claimed) close();
+    if (!closed && event.error !== "no-speech" && !claimed) { close(); options.unavailable?.(); }
   };
   rec.onend = () => {
     if (closed) return;
-    if (claimed) return finish();
+    if (claimed) { if (!options.patient) finish(); return; }
     start = 0;
     timer = setTimeout(() => {
       if (closed) return;
-      try { rec.start(); } catch { close(); }
+      try { rec.start(); } catch { close(); options.unavailable?.(); }
     }, 250);
   };
-  try { rec.start(); } catch { close(); }
+  try { rec.start(); } catch { close(); options.unavailable?.(); }
   return close;
 }

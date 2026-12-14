@@ -67,7 +67,7 @@ export function SiteNav() {
                   {l.label}
                 </Link>
               ))}
-              <Link href="/demo">Live demo</Link>
+              <Link href="/demo">Try Auvryx AI</Link>
               <Link href="/login">Log in</Link>
             </nav>
           </details>

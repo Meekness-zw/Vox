@@ -33,6 +33,37 @@ def request(language: str = "English + Shona", content: str = "hello") -> ReplyR
     )
 
 
+class CompanyDemoTests(unittest.TestCase):
+    def setUp(self):
+        self.body = request(content="Can you create an invoice for me?").model_dump(by_alias=True)
+        self.body["workspace_id"] = "public_auvryx"
+        self.body["agent"]["id"] = "company_guide"
+        self.body["agent"]["systemPrompt"] = "Only explain Auvryx products."
+
+    def test_guide_has_personality_but_no_tools(self):
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": "I can explain invoices."}}]}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "VOX_BOT_SERVICE_TOKEN": "test"}), \
+                patch("app.main.http_client.post", new=AsyncMock(return_value=response)) as send:
+            result = TestClient(app).post("/v1/reply", json=self.body, headers={"Authorization": "Bearer test"})
+        self.assertEqual(result.status_code, 200)
+        payload = send.call_args.kwargs["json"]
+        self.assertNotIn("tools", payload)
+        prompt = payload["messages"][0]["content"]
+        self.assertIn("Only explain Auvryx products", prompt)
+        self.assertIn("quick-witted", prompt)
+        self.assertNotIn("AI receptionist", prompt)
+        self.assertNotIn("[TOOL_RESULT]", prompt)
+
+    def test_guide_never_uses_tenant_fallback(self):
+        with patch.dict(os.environ, {"VOX_BOT_SERVICE_TOKEN": "test"}), \
+                patch("app.main.model_reply", new=AsyncMock(return_value=None)), \
+                patch("app.main.offline_reply") as offline:
+            result = TestClient(app).post("/v1/reply", json=self.body, headers={"Authorization": "Bearer test"})
+        self.assertEqual(result.status_code, 503)
+        offline.assert_not_called()
+
+
 class BotEngineTests(unittest.TestCase):
     def test_health_and_host_validation(self) -> None:
         client = TestClient(app)

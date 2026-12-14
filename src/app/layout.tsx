@@ -43,13 +43,13 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "Auvryx",
     url: SITE_URL,
-    title: "Auvryx: AI receptionist and Business AI",
+    title: "Auvryx | Your AI business assistant",
     description: SITE_DESCRIPTION,
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Auvryx: AI receptionist and Business AI",
+    title: "Auvryx | Your AI business assistant",
     description: SITE_DESCRIPTION,
   },
   robots: {

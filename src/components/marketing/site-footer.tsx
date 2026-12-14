@@ -14,18 +14,18 @@ const columns = [
   {
     title: "Use cases",
     links: [
-      { href: "/features", label: "Call answering" },
-      { href: "/features", label: "Website chat" },
+      { href: "/features", label: "Tasks and approvals" },
+      { href: "/features", label: "Meetings and reports" },
       { href: "/features", label: "WhatsApp and SMS" },
       { href: "/#business-ai", label: "Business AI" },
-      { href: "/features", label: "Appointment booking" },
+      { href: "/features", label: "Invoicing and bookkeeping" },
     ],
   },
   {
     title: "Get started",
     links: [
       { href: "/signup", label: "Create an account" },
-      { href: "/demo", label: "Try the live demo" },
+      { href: "/demo", label: "Try Auvryx AI" },
       { href: "/login", label: "Client sign in" },
       { href: "mailto:meeknesskaboti@gmail.com", label: "Contact Auvryx" },
     ],
@@ -48,7 +48,7 @@ export function SiteFooter() {
           <div>
             <Logo inverted className="av-logo" />
             <p className="mt-4 max-w-xs text-base leading-7 text-white/55">
-              Your AI receptionist and business assistant.
+              Your AI right hand for running a business.
             </p>
           </div>
           {columns.map((col) => (

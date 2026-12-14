@@ -74,7 +74,7 @@ export function AuthForm({
               id="workspace"
               name="workspace"
               autoComplete="organization"
-              placeholder="Bright Smile Dental"
+              placeholder="Harare Design Studio"
             />
           </div>
         </div>

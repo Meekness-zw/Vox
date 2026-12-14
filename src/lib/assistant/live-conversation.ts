@@ -5,6 +5,7 @@ import { quickInterjection, unfinished, fillerOnly, turnDelay } from "../voice/t
 
 export type VoiceHooks = {
   flow?: ConversationController;
+  outputMeter?: (node: AnalyserNode | null) => void;
   interrupted?: () => void;
   ready: (protocol: "Live" | "Realtime") => void;
   fallback: () => void;
@@ -26,7 +27,7 @@ function level(stream: MediaStream, ctx: AudioContext) {
   analyser.fftSize = 1024;
   ctx.createMediaStreamSource(stream).connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
-  return { samples, rms() {
+  return { analyser, samples, rms() {
     analyser.getFloatTimeDomainData(samples);
     let power = 0;
     for (const sample of samples) power += sample * sample;
@@ -69,14 +70,14 @@ export class Floor {
  * microphone and playback separately. Quiet/non-correlated audio is never
  * forwarded to any additional service by the meter. */
 export function watchFloor(stream: MediaStream, speaker: HTMLAudioElement, context: AudioContext | undefined,
-  flow: ConversationController | undefined, update: (sample: ReturnType<Floor["sample"]>) => void) {
+  flow: ConversationController | undefined, update: (sample: ReturnType<Floor["sample"]>) => void, outputMeter?: VoiceHooks["outputMeter"]) {
   const floor = new Floor();
   let mic: ReturnType<typeof level> | undefined, remote: typeof mic;
   let speech = false, muted = false, lastVoice = -Infinity, talking = false;
   try { if (context) mic = level(stream, context); } catch { /* Some browsers lack media source support. */ }
   return setInterval(() => {
     if (!remote && context && speaker.srcObject instanceof MediaStream) {
-      try { remote = level(speaker.srcObject, context); } catch { context = undefined; }
+      try { remote = level(speaker.srcObject, context); outputMeter?.(remote.analyser); } catch { context = undefined; }
     }
     const input = mic?.rms() ?? 0, output = remote?.rms() ?? 0;
     let cross = 0;
@@ -162,7 +163,7 @@ export class LiveConversation {
       this.syncSpeaker();
       this.setSpeaking((talking || now < this.captionUntil) && !this.speaker.muted);
       if (!this.work && now - this.lastActive > 120_000) this.hooks.idle();
-    });
+    }, this.hooks.outputMeter);
   }
 
   private syncSpeaker() {

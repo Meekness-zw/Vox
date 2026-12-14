@@ -316,6 +316,7 @@ export function AssistantOrb({
   const cutInRef = useRef<() => void>(() => {});
   /** Web Audio: the voice plays through here, and the drop moves with it. */
   const audioCtx = useRef<AudioContext | null>(null);
+  const remoteMeter = useRef<AnalyserNode | null>(null);
   const analyser = useRef<AnalyserNode | null>(null);
   const clipRouted = useRef(false);
   /** The voice goes out as call audio so the microphone's echo cancelling removes it. */
@@ -1505,6 +1506,7 @@ export function AssistantOrb({
     let connected = false;
     const peer = new RealtimeDrop({
       flow,
+      outputMeter: node => { remoteMeter.current = node; },
       interrupted: () => { if (flow.owns(owner) && native.current === peer) markPartial(); },
       idle: () => { if (flow.owns(owner) && native.current === peer) closeRef.current(); },
       ready: protocol => {
@@ -1889,7 +1891,7 @@ export function AssistantOrb({
           className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-signal disabled:cursor-default"
           style={{ width: size + 24, height: size + 24, ...glow }}
         >
-          <ParticleOrb size={size} appearance={dropStyle} analyser={analyser} state={!open ? "idle" : status} />
+          <ParticleOrb size={size} appearance={dropStyle} analyser={analyser} remoteMeter={remoteMeter} state={!open ? "idle" : status} />
         </button>
 
         {!open ? (
@@ -2067,7 +2069,7 @@ export function AssistantOrb({
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: talkSize + 16, height: talkSize + 16, ...glow }}
             >
-              <ParticleOrb size={talkSize} appearance={dropStyle} analyser={analyser} state={status} />
+              <ParticleOrb size={talkSize} appearance={dropStyle} analyser={analyser} remoteMeter={remoteMeter} state={status} />
             </button>
           </div>
         </div>
@@ -2121,7 +2123,7 @@ export function AssistantOrb({
               className="relative flex items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
               style={{ width: 132, height: 132, ...glow }}
             >
-              <ParticleOrb size={112} appearance={dropStyle} analyser={analyser} state={status} />
+              <ParticleOrb size={112} appearance={dropStyle} analyser={analyser} remoteMeter={remoteMeter} state={status} />
             </button>
             <p className="mt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-ink/55" role="status" aria-live="polite">
               {voicePath && <span>{voicePath} · </span>}

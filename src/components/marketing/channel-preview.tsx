@@ -16,10 +16,10 @@ const channels = [
   {
     name: "Phone",
     icon: Phone,
-    customer: "Could I book a checkup for Friday morning?",
+    customer: "Could I book a consultation for Friday morning?",
     reply: "I have 9 or 11 on Friday. Which works better for you?",
     follow: "Nine would be great, thanks.",
-    result: "Checkup booked",
+    result: "Consultation booked",
     detail: "Friday, 9:00 am",
     mark: CalendarCheck,
   },
@@ -49,10 +49,10 @@ const channels = [
     icon: MessageSquareText,
     customer: "Where should I park for my appointment?",
     reply:
-      "There’s free parking behind the clinic. Take the first left after the main entrance.",
+      "There’s free parking behind our office. Take the first left after the main entrance.",
     follow: "Perfect, see you soon.",
     result: "Directions shared",
-    detail: "Answered from the clinic’s FAQs",
+    detail: "Answered from the company’s FAQs",
     mark: CircleCheck,
   },
 ];

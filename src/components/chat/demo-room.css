@@ -1,0 +1,184 @@
+.demo-room {
+  padding: clamp(12px, 2.6vw, 42px);
+  background: #f2f4f8;
+  min-height: calc(100svh - var(--av-nav));
+  display: grid;
+  align-items: center;
+}
+.demo-stage {
+  background:
+    radial-gradient(ellipse 53% 37% at 50% 18%, #dee9ff, transparent), white;
+  border: 1px solid #e1e6ee;
+  border-radius: 32px;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  width: min(100%, 1060px);
+  padding: 24px clamp(16px, 3vw, 42px) 32px;
+  text-align: center;
+  min-width: 0;
+}
+.demo-stage button:enabled {
+  cursor: pointer;
+}
+.demo-stage button:disabled {
+  opacity: 0.58;
+}
+.demo-stage header,
+.demo-clock,
+.demo-choices,
+.demo-questions,
+.demo-stage form,
+.demo-stage form button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.demo-stage header {
+  justify-content: space-between;
+  width: 100%;
+}
+.demo-clock {
+  font:
+    500 14px var(--font-geist-mono),
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: #28354f;
+}
+.demo-stage .demo-orb {
+  border-radius: 100%;
+  margin: -8px 0 16px;
+  opacity: 1;
+}
+.demo-stage h1 {
+  font-size: clamp(38px, 4vw, 56px);
+  line-height: 1.1;
+}
+.demo-stage h1 em {
+  color: var(--av-blue);
+}
+.demo-hint {
+  font-size: 16px;
+  color: #50596b;
+  margin: 10px 0 18px;
+}
+.demo-stage .av-button {
+  min-height: 46px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+.demo-questions,
+.demo-choices {
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 20px;
+}
+.demo-choices {
+  margin-top: 0;
+  gap: 22px;
+}
+.demo-questions button {
+  padding: 9px 14px;
+  font-size: 14px;
+  border-radius: 30px;
+  border: 1px solid #dce1ec;
+  letter-spacing: -0.015em;
+}
+.demo-questions button:hover {
+  background: #f3f6ff;
+  color: #194fed;
+}
+.demo-log,
+.demo-stage form {
+  width: min(100%, 680px);
+}
+.demo-log {
+  max-height: clamp(140px, 22vh, 300px);
+  overflow-y: auto;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px 0 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.demo-log p {
+  border-radius: 18px;
+  background: #f3f5f9;
+  padding: 14px 18px;
+  width: fit-content;
+  max-width: 94%;
+}
+.demo-log strong {
+  font-size: 13px;
+  color: #194fed;
+  margin-right: 6px;
+}
+.demo-log [data-role="user"] {
+  align-self: flex-end;
+  background: #e5edff;
+}
+.demo-alert {
+  color: #913211;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.demo-stage form {
+  border: 1px solid #cfd6e1;
+  border-radius: 40px;
+  padding: 7px 7px 7px 20px;
+}
+.demo-stage form:focus-within {
+  border-color: var(--av-blue);
+  box-shadow: 0 0 0 3px #194fed14;
+}
+.demo-stage input {
+  font-size: 16px;
+  min-width: 0;
+  outline: 0;
+  flex: 1;
+}
+.demo-stage form button {
+  background: var(--av-blue);
+  color: white;
+  justify-content: center;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+}
+@media (max-width: 660px) {
+  .demo-stage {
+    padding: 18px 13px;
+    border-radius: 22px;
+  }
+  .demo-stage .demo-orb {
+    margin: 0 0 10px;
+  }
+  .demo-orb canvas {
+    max-width: 110px;
+    max-height: 110px;
+  }
+  .demo-hint {
+    max-width: 305px;
+    font-size: 14px;
+    margin: 7px 0 14px;
+  }
+  .demo-questions {
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .demo-questions button {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .demo-log {
+    font-size: 14px;
+    margin: 15px 0;
+  }
+  .demo-log p {
+    padding: 10px 14px;
+  }
+}

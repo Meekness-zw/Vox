@@ -153,7 +153,7 @@ export class RealtimeDrop {
           if (this.closed || this.duck === sample.duck) return;
           this.duck = sample.duck;
           this.syncSpeaker();
-        });
+        }, this.hooks.outputMeter);
       }
       await peer.setRemoteDescription({ type: "answer", sdp });
     } catch { this.fail(); }
@@ -437,6 +437,7 @@ export class RealtimeDrop {
       if (this.active || this.playing) this.send({ type: "output_audio_buffer.clear" });
     }
     this.closed = true;
+    this.hooks.outputMeter?.(null);
     this.epoch++;
     this.ready = false;
     clearTimeout(this.toolDeadline);
