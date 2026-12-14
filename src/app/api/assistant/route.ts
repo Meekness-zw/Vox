@@ -15,8 +15,7 @@ export const maxDuration = 300;
 
 /**
  * The dashboard orb. A client talks with their Business AI about their own
- * business; the Auvryx admin talks with the platform operations AI. Tasks
- * only run through `confirm`, with a token the server issued for that task.
+ * business; the Auvryx admin talks with the platform operations AI. The engine checks delegation rules for each mutation.
  */
 export async function POST(req: Request) {
   if (bodyTooLarge(req, 200_000)) return Response.json({ error: "Request is too large." }, { status: 413 });
@@ -41,7 +40,7 @@ export async function POST(req: Request) {
   const found = orientationCtx ?? await assistantContextFor(session);
   // On their own website, the drop sends the page it sits on with each turn.
   const host = session.embedded ? hostPageOf(body.hostPage) : undefined;
-  const ctx = found && host ? { ...found, host } : found;
+  const ctx = found && session.embedded ? { ...found, host, embedded: true } : found;
   if (!ctx) {
     return Response.json({
       error: "Your AI is included from the Growth plan once your bot is live.",

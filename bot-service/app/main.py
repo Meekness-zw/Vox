@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager, suppress
 import re
 import audioop
 import asyncio
@@ -143,7 +144,47 @@ class BriefExtractionResponse(BaseModel):
     model: str
 
 
-app = FastAPI(title="Vox Bot Engine", version="1.2.0")
+last_task_check = 0.0
+
+
+def task_secret():
+    token = os.getenv("VOX_BOT_SERVICE_TOKEN", "").strip()
+    if token:
+        return hmac.new(token.encode(), b"vox:task-clock:v1", hashlib.sha256).hexdigest()
+    return os.getenv("CRON_SECRET", "").strip()
+
+
+async def task_clock(url: str, secret: str):
+    global last_task_check
+    async with httpx.AsyncClient(timeout=270) as client:
+        while True:
+            try:
+                response = await client.get(url, headers={"Authorization": f"Bearer {secret}"})
+                response.raise_for_status()
+                if response.json().get("ok") is True:
+                    last_task_check = time.monotonic()
+            except (httpx.HTTPError, ValueError, AttributeError):
+                logging.warning("Task scheduler could not reach the dashboard worker")
+            await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    base = os.getenv("VOX_APP_URL", "").strip().rstrip("/")
+    secret = task_secret()
+    worker = None
+    if secret and base.startswith("https://") and os.getenv("VOX_TASK_CLOCK") == "1":
+        worker = asyncio.create_task(task_clock(base + "/api/automation/tasks", secret))
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+
+
+app = FastAPI(title="Vox Bot Engine", version="1.2.0", lifespan=lifespan)
 logger = logging.getLogger("vox.bot")
 
 # Large enough for a client to upload a scanned profile or a phone photo of a
@@ -478,6 +519,7 @@ async def health() -> dict[str, object]:
     return {
         "status": "ok",
         "service": "vox-python-bot-engine",
+        "task_clock_healthy": bool(last_task_check and time.monotonic() - last_task_check < 180),
         "version": app.version,
         "live_drop": realtime.live_enabled(),
         "voice_pipeline": "realtime-v1" if realtime.enabled(True) else "bilingual-v2",

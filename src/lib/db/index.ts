@@ -45,6 +45,24 @@ alter table workspaces add column if not exists stripe_customer_id text;
 alter table workspaces add column if not exists stripe_subscription_id text;
 alter table workspaces alter column plan set default 'free';
 
+create table if not exists assistant_rules (
+  workspace_id text not null references workspaces(id) on delete cascade,
+  audience text not null, rules jsonb not null,
+  primary key (workspace_id, audience)
+);
+create table if not exists assistant_steps (
+  id text primary key, workspace_id text not null references workspaces(id) on delete cascade,
+  user_id text not null, audience text not null, assignment text not null, position int not null,
+  title text not null, tool text not null, payload jsonb not null, summary text not null,
+  state text not null, result text not null default '', job_id text, approved_by text,
+  due timestamptz not null default now(), created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(), unique(assignment,position)
+);
+create index if not exists assistant_steps_due on assistant_steps(state,due);
+create index if not exists assistant_steps_owner on assistant_steps(workspace_id,user_id,created_at desc);
+alter table assistant_rules enable row level security;
+alter table assistant_steps enable row level security;
+
 create table if not exists users (
   id text primary key,
   workspace_id text not null,

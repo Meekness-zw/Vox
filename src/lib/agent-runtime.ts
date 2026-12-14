@@ -1,3 +1,4 @@
+import { customerAction } from "./assistant/delegation";
 import { conversationStyle, styleGuidance, type ConversationStyle } from "./conversation-style";
 import type { ToolContext } from "./agent-tools";
 import { requestPythonReply, type PythonBotAction } from "./python-bot";
@@ -133,6 +134,7 @@ export async function generateReply(
     const actionResult = toolContext
       ? await executePythonAction(result.action, toolContext)
       : { error: "Actions are disabled in this public demo." };
+    if ("pendingApproval" in actionResult) return "I've sent that request to the team for approval. It's still pending.";
     activeMessages = [
       ...activeMessages,
       {
@@ -190,7 +192,7 @@ function lineItemsArg(args: Record<string, unknown>) {
   });
 }
 
-async function executePythonAction(action: PythonBotAction, ctx: ToolContext) {
+export async function executePythonAction(action: PythonBotAction, ctx: ToolContext, approved = false): Promise<Record<string, unknown>> {
   try {
     const args = action.arguments;
     if (action.name === "check_availability") {
@@ -208,6 +210,10 @@ async function executePythonAction(action: PythonBotAction, ctx: ToolContext) {
           localTime: formatSlotLabel(startsAt, result.timezone),
         })),
       };
+    }
+    if (!approved) {
+      const total = action.name === "create_invoice" ? lineItemsArg(args).reduce((sum,item) => sum + item.quantity * item.unitPriceCents, 0) : undefined;
+      return await customerAction(action,ctx,total);
     }
     if (action.name === "book_appointment") {
       const appointment = await bookAppointment({

@@ -13,6 +13,7 @@ export type AssistantContext = {
   role: string;
   /** The Auvryx admin helping this business (a support visit), not one of its own people. */
   supporting?: boolean;
+  embedded?: boolean;
   /** On the business's own website: the page the drop sits on, as they see it now. */
   host?: HostPage;
 };
@@ -37,7 +38,7 @@ export type AssistantTool = {
   description: string;
   /** JSON schema for the arguments. */
   parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] };
-  /** "write" tools never run until the user confirms. */
+  /** "write" tools require confirmation or an explicit automatic rule. */
   kind: "read" | "write";
   /** Deletes or can't be undone: needs an explicit "confirm", not just "yeah". */
   destructive?: boolean;

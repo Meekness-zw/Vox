@@ -45,6 +45,7 @@ const nav = [
 ];
 
 const secondary = [
+  { href: "/dashboard/tasks", label: "Tasks & permissions", icon: ClipboardPlus },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
   { href: "/dashboard/billing", label: "Billing", icon: CreditCard },
 ];

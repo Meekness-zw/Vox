@@ -1,3 +1,4 @@
+import { actions, automatic, publicActions, type Action } from "./policy";
 import type { AssistantContext } from "./types";
 
 /** Something the orb does on screen for the user. */
@@ -31,6 +32,7 @@ const CLIENT_PAGES: Record<string, { href: string; label: string }> = {
   bots: { href: "/dashboard/agents", label: "your bots" },
   sms: { href: "/dashboard/sms", label: "your text messages" },
   billing: { href: "/dashboard/billing", label: "billing" },
+  tasks: { href: "/dashboard/tasks", label: "tasks and permissions" },
   settings: { href: "/dashboard/settings", label: "settings" },
 };
 const ADMIN_PAGES: Record<string, { href: string; label: string }> = {
@@ -137,6 +139,33 @@ export function uiToolsFor(ctx: AssistantContext): UiTool[] {
         } catch {
           return { error: "That isn't a page address on their site." };
         }
+      },
+    });
+  }
+  if (!ctx.supporting && !ctx.embedded && (ctx.mode === "admin" || ctx.role === "Owner")) {
+    tools.push({
+      name: "suggest_permission",
+      description: "When the owner asks to set a rule, open the proposed change for their review. Only saving it in Tasks changes permissions. Ask which audience if unclear. Automatic invoices need a positive USD limit.",
+      parameters: { type: "object", properties: {
+        audience: { type: "string", enum: ["private", "customer"] },
+        action: { type: "string", enum: Object.keys(actions) },
+        rule: { type: "string", enum: ["auto", "ask", "never"] },
+        limit: { type: "number" },
+      }, required: ["audience","action","rule"] },
+      run(args) {
+        const audience = str(args,"audience");
+        const action = str(args,"action") as Action;
+        const rule = str(args,"rule");
+        if (!["private","customer"].includes(audience) || !Object.hasOwn(actions,action) ||
+          !["auto","ask","never"].includes(rule) || (audience === "customer" && !publicActions.includes(action)) ||
+          (rule === "auto" && !automatic.includes(action))) return {error:"Unsupported permission."};
+        const search = new URLSearchParams({audience, action, rule});
+        if (action==="create_invoice" && rule==="auto") {
+          const amount = Number(args.limit);
+          if (!Number.isFinite(amount) || amount < 0.01 || amount > 21474836.47) return {error:"Ask for a positive invoice limit in USD."};
+          search.set("limit",amount.toFixed(2));
+        }
+        return {action:{kind:"navigate",href:"/dashboard/tasks?"+search+"#"+audience},ack:"Review the proposed rule and save it to apply."};
       },
     });
   }

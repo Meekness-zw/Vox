@@ -1,3 +1,4 @@
+import { delegateTool } from "./delegation";
 import {
   addAuditEvent,
   getAgentById,
@@ -93,6 +94,10 @@ function lineItems(args: Record<string, unknown>) {
     if (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 100_000_000) throw new Error("Each unit price must be a positive amount.");
     return { description, quantity, unitPriceCents: Math.round(unitPrice * 100) };
   });
+}
+
+export function invoiceCents(args: Record<string, unknown>) {
+  return lineItems(args).reduce((total,item) => total + item.quantity * item.unitPriceCents,0);
 }
 
 const lineItemsSchema = {
@@ -807,9 +812,10 @@ function forAdmin(tool: AssistantTool): AssistantTool {
 }
 
 export function toolsFor(ctx: AssistantContext): AssistantTool[] {
-  return ctx.mode === "admin"
+  const tools = ctx.mode === "admin"
     ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx), ...launchToolsFor(ctx)]
     : [...businessTools, ...powerToolsFor(ctx)];
+  return ctx.supporting || ctx.embedded ? tools : [...tools, delegateTool(tools)];
 }
 
 export type { ToolResult };
