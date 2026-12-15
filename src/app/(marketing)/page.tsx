@@ -12,10 +12,9 @@ import {
   LockKeyhole,
   PhoneCall,
   ReceiptText,
-  Sparkles,
 } from "lucide-react";
 import { PricingCards } from "@/components/marketing/pricing-cards";
-import { INTEGRATION_MARKS } from "@/components/marketing/brand-marks";
+import { Integrations } from "@/components/marketing/integrations";
 import { HeroPhoto } from "@/components/marketing/hero-photo";
 import { ChannelPreview } from "@/components/marketing/channel-preview";
 
@@ -106,25 +105,11 @@ export default function LandingPage() {
         </div>
         <HeroPhoto />
       </section>
-      <section className="av-integrations" aria-label="Integrations">
-        <div className="av-wrap">
-          <p>Works with</p>
-          {INTEGRATION_MARKS.map((mark) => (
-            <span key={mark.name}>
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-                <path d={mark.path} />
-              </svg>
-              {mark.name}
-            </span>
-          ))}
-        </div>
-      </section>
+      <Integrations />
       <section id="business-ai" className="av-business">
         <div className="av-wrap av-section av-split">
           <div>
-            <p className="av-label">
-              <Sparkles /> Business AI · Growth and above
-            </p>
+            <p className="av-label">Business AI · Growth and above</p>
             <h2>
               Talk it through.
               <br />
