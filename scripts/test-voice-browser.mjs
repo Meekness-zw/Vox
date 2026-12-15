@@ -20,7 +20,7 @@ for (const [id, pkg, file] of [
 const sources = [
   "components/dashboard/assistant-orb.tsx", "lib/voice/turn-taking.ts", "lib/conversation-style.ts",
   ...["conversation-controller", "client-auth", "voice-conversation", "live-conversation", "realtime",
-    "echo-route", "live-voice", "ears"].map(s => "lib/assistant/" + s + ".ts"),
+    "echo-route", "playout", "live-voice", "ears"].map(s => "lib/assistant/" + s + ".ts"),
 ];
 for (const path of sources) {
   modules[path.split("/").pop().split(".")[0]] = ts.transpileModule(readFileSync("src/" + path, "utf8"), {
@@ -31,7 +31,7 @@ for (const path of sources) {
 async function run() {
   const cache = {
     navigation: { usePathname: () => "/", useRouter: () => ({ push() {} }) },
-    link: () => null, "lucide-react": new Proxy({}, { get: () => () => null }),
+    link: () => null, "particle-orb": { ParticleOrb: () => null }, "lucide-react": new Proxy({}, { get: () => () => null }),
     utils: { cn: (...values) => values.filter(Boolean).join(" ") },
     "drop-style": {
       useDropStyle: () => [{ side: "right", voiceId: "" }, () => {}], useSharedVoice: () => "",
@@ -239,6 +239,7 @@ async function run() {
   await wait(1100);
   live(peer, " her name is Sarah", 4350);
   await until(() => peer.closed && peers.at(-1) !== peer && document.body.innerText.includes("Demo"), "No demo transition");
+  await until(() => peers.at(-1).channel?.onmessage && document.body.innerText.includes("Live"), "Demo did not connect");
   live(peers.at(-1), "End chat");
   await collapsed("Guest demo after false introduction");
   window.RTCPeerConnection = undefined;

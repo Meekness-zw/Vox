@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { notFound } from "next/navigation";
-import { getTeamInvitation } from "@/lib/repository";
+import { findUserByEmail, getTeamInvitation } from "@/lib/repository";
 import { acceptInvitation } from "./actions";
 import { AccountShell } from "@/components/auth/account-shell";
 import { PasswordField } from "@/components/auth/auth-form";
@@ -12,14 +12,18 @@ export const metadata = { robots: { index: false, follow: false } };
 
 export default async function InvitePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ token: string }>;
+  searchParams: Promise<{ problem?: string }>;
 }) {
+  const { problem } = await searchParams;
   const { token } = await params;
   const invite = await getTeamInvitation(
     createHash("sha256").update(token).digest("hex"),
   );
   if (!invite) notFound();
+  const existing = Boolean(await findUserByEmail(String(invite.email)));
   return (
     <AccountShell>
       <div>
@@ -29,6 +33,18 @@ export default async function InvitePage({
         <p className="account-intro">
           Invited as {String(invite.role)} · {String(invite.email)}
         </p>
+        {existing && !problem && (
+          <p className="account-intro">
+            This email already has an Auvryx login. Enter that login&apos;s password to bring it into this account.
+          </p>
+        )}
+        {problem && (
+          <p role="alert" className="account-error">
+            {problem === "password"
+              ? "That isn't the password for your existing Auvryx login. Try again, or ask Auvryx to join your accounts for you."
+              : "Your existing account already has work in it, so it can't be joined automatically. Ask Auvryx to join your accounts for you."}
+          </p>
+        )}
         <form
           action={acceptInvitation.bind(null, token)}
           className="account-form"
@@ -44,7 +60,7 @@ export default async function InvitePage({
               required
             />
           </div>
-          <PasswordField create invitation />
+          <PasswordField create={!existing} invitation={!existing} />
           <button className="account-submit" type="submit">
             Accept invitation <ArrowRight size={18} />
           </button>

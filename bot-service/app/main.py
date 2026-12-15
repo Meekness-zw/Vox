@@ -6,6 +6,8 @@ import re
 import audioop
 import asyncio
 import base64
+from collections import deque
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import io
@@ -186,6 +188,38 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Vox Bot Engine", version="1.2.0", lifespan=lifespan)
 logger = logging.getLogger("vox.bot")
+
+
+class RecentLogs(logging.Handler):
+    """Keep the latest warnings and errors so the admin's AI can read them."""
+
+    SECRETS = re.compile(
+        r"(?i)\b(?:bearer|basic)\s+[\w.~+/=-]{8,}|\b(?:sk|pk|rk|whsec|AC|SK)[-_]?[\w-]{16,}"
+        r"|(?<=[?&])(?:token|key|secret|signature)=[^&\s]+"
+    )
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.entries: deque[dict[str, str]] = deque(maxlen=200)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+            if record.exc_info:
+                message += "\n" + logging.Formatter().formatException(record.exc_info)[-2500:]
+            self.entries.append({
+                "at": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+                "level": record.levelname.lower(),
+                "message": self.SECRETS.sub("[key]", message)[:3000],
+            })
+        except Exception:
+            pass  # Logging must never break a call.
+
+
+recent_logs = RecentLogs()
+# Uvicorn's own error log carries crashes our code didn't catch.
+for _name in ("vox.bot", "uvicorn.error"):
+    logging.getLogger(_name).addHandler(recent_logs)
 
 # Large enough for a client to upload a scanned profile or a phone photo of a
 # brochure, which arrive base64-encoded and so a third larger than the file.
@@ -519,6 +553,14 @@ def offline_reply(req: ReplyRequest) -> str:
         if shona else
         "I'm having trouble reaching the assistant right now. I can connect you with a team member."
     )
+
+
+@app.get("/v1/logs")
+async def read_logs(search: str = "", authorization: Optional[str] = Header(default=None)) -> dict[str, object]:
+    authorize(authorization)
+    wanted = search.lower()[:100]
+    entries = [entry for entry in reversed(recent_logs.entries) if wanted in entry["message"].lower()]
+    return {"entries": entries[:20]}
 
 
 @app.get("/health")
@@ -943,7 +985,7 @@ class AssistantRequest(BaseModel):
 
     system: str = Field(min_length=1, max_length=60_000)
     messages: list[AssistantMessage] = Field(min_length=1, max_length=60)
-    tools: list[AssistantTool] = Field(default_factory=list, max_length=64)
+    tools: list[AssistantTool] = Field(default_factory=list, max_length=128)
     voice: bool = False
     # "fast" for everyday back-and-forth; "deep" once it has to work
     # something out (after lookups, or when it chooses to think it through).

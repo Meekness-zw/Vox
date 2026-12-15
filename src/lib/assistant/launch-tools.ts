@@ -5,6 +5,7 @@ import {
   getAgentById,
   getOrCreateWidgetConfig,
   getWorkspaceSubscription,
+  listAdminBots,
   updateWidgetConfig,
   upsertAgent,
 } from "@/lib/repository";
@@ -44,6 +45,19 @@ async function builtBot(request: BotRequest): Promise<Agent> {
   return agent;
 }
 
+/** A bot by its build request, or by its own id (some were made without one). */
+async function botOf(args: Record<string, unknown>) {
+  const agentId = text(args, "agentId", { max: 100 });
+  if (agentId && !text(args, "requestId", { max: 100 })) {
+    const bot = (await listAdminBots()).find((b) => b.id === agentId);
+    const agent = bot && await getAgentById(bot.id, bot.workspaceId);
+    if (!bot || !agent) throw new Error("Bot not found. Use bots to get its agentId.");
+    return { agent, workspaceId: bot.workspaceId, business: bot.workspaceName, href: "/dashboard/admin/bots" };
+  }
+  const request = await requestOf(args);
+  return { agent: await builtBot(request), workspaceId: request.workspaceId, business: request.businessName, href: `/dashboard/admin/requests/${request.id}` };
+}
+
 const requestCard = (request: BotRequest, subtitle: string) => ({
   title: request.businessName, subtitle, href: `/dashboard/admin/requests/${request.id}`,
 });
@@ -78,6 +92,7 @@ const testBot: AssistantTool = {
     type: "object",
     properties: {
       requestId: { type: "string" },
+      agentId: { type: "string", description: "From bots, when there is no requestId" },
       message: { type: "string", description: "What the customer says" },
       earlier: {
         type: "array",
@@ -85,19 +100,18 @@ const testBot: AssistantTool = {
         items: { type: "object", properties: { role: { type: "string", enum: ["user", "assistant"] }, content: { type: "string" } } },
       },
     },
-    required: ["requestId", "message"],
+    required: ["message"],
   },
   async run(ctx, args) {
     adminOnly(ctx);
-    const request = await requestOf(args);
-    const agent = await builtBot(request);
+    const { agent, workspaceId } = await botOf(args);
     const message = text(args, "message", { required: true, max: 2000 })!;
     const earlier: SimpleMessage[] = (Array.isArray(args.earlier) ? args.earlier : [])
       .slice(-10)
       .map((m) => m as { role?: unknown; content?: unknown })
       .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
       .map((m) => ({ role: m.role as "user" | "assistant", content: String(m.content).slice(0, 2000) }));
-    const knowledge = await retrieveContext(request.workspaceId, message).catch(() => null);
+    const knowledge = await retrieveContext(workspaceId, message).catch(() => null);
     // No tool context: the bot talks but can't book, invoice or message anyone.
     const reply = await generateReply(agent, [...earlier, { role: "user", content: message }], knowledge?.text);
     return { data: { bot: agent.name, customerSaid: message, botReplied: reply, knowledgeUsed: knowledge?.sources ?? [] } };
@@ -117,6 +131,7 @@ const editBot: AssistantTool = {
     type: "object",
     properties: {
       requestId: { type: "string" },
+      agentId: { type: "string", description: "From bots, when there is no requestId" },
       name: { type: "string" },
       greeting: { type: "string" },
       personality: { type: "string" },
@@ -128,12 +143,10 @@ const editBot: AssistantTool = {
       voice: { type: "string" },
       type: { type: "string", enum: ["voice", "chat"] },
     },
-    required: ["requestId"],
   },
   async describe(ctx, args) {
     adminOnly(ctx);
-    const request = await requestOf(args);
-    const agent = await builtBot(request);
+    const { agent, business } = await botOf(args);
     const changes = EDITABLE.filter((key) => text(args, key, { max: 8000 }));
     if (!changes.length) throw new Error("Say what to change.");
     const summary = changes.map((key) => {
@@ -142,12 +155,11 @@ const editBot: AssistantTool = {
         : key === "addInstruction" ? `add the rule "${value.slice(0, 140)}"`
         : `set ${key === "type" ? "bot type" : key} to "${value.slice(0, 140)}"`;
     });
-    return `Change ${agent.name} (${request.businessName}): ${summary.join("; ")}.`;
+    return `Change ${agent.name} (${business}): ${summary.join("; ")}.`;
   },
   async run(ctx, args) {
     adminOnly(ctx);
-    const request = await requestOf(args);
-    const agent = await builtBot(request);
+    const { agent, workspaceId, business, href } = await botOf(args);
     const value = (key: string, max = 8000) => text(args, key, { max });
     const name = value("name", 40);
     if (name && !/^[\p{L}\p{N}][\p{L}\p{N} '.\-]*$/u.test(name)) throw new Error("Use a plain name, like Ama or Charlie.");
@@ -166,13 +178,13 @@ const editBot: AssistantTool = {
       voice: value("voice", 120) ?? agent.voice,
       type: type ?? agent.type,
     };
-    await upsertAgent(next, request.workspaceId);
+    await upsertAgent(next, workspaceId);
     // One assistant, one name: the client's Business AI answers to it too.
-    if (name && (!(await getChosenAssistantName(request.workspaceId)) || (await getChosenAssistantName(request.workspaceId)) === agent.name)) {
-      await setAssistantName(request.workspaceId, name);
+    if (name && (!(await getChosenAssistantName(workspaceId)) || (await getChosenAssistantName(workspaceId)) === agent.name)) {
+      await setAssistantName(workspaceId, name);
     }
-    await addAuditEvent(request.workspaceId, ctx.email, "bot.edited_by_assistant", { agentId: agent.id, changed: EDITABLE.filter((k) => value(k)) });
-    return { data: { bot: next.name, updated: EDITABLE.filter((k) => value(k)), note: "Test it with test_bot." }, cards: [requestCard(request, `${next.name} updated`)] };
+    await addAuditEvent(workspaceId, ctx.email, "bot.edited_by_assistant", { agentId: agent.id, changed: EDITABLE.filter((k) => value(k)) });
+    return { data: { bot: next.name, updated: EDITABLE.filter((k) => value(k)), note: "Test it with test_bot." }, cards: [{ title: business, subtitle: `${next.name} updated`, href }] };
   },
 };
 

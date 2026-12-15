@@ -3,6 +3,7 @@
 import { LiveConversation, watchFloor, type VoiceHooks } from "./live-conversation";
 import { invitesGuest, aside, guestName } from "./voice-conversation";
 import { apiFetch } from "./client-auth";
+import { createPlayout, type Playout } from "./playout";
 import { eagerness, quickInterjection, type Patience } from "../voice/turn-taking";
 
 type ToolCall = { type: string; name: string; arguments: string; call_id: string };
@@ -71,6 +72,9 @@ export class RealtimeDrop {
         this.context = new AudioContext();
         void this.context.resume().catch(() => {});
       } catch { /* Local audio meters are optional. */ }
+      // Ready before the voice starts, so a pause never costs a word.
+      const preparing: Promise<Playout | null> = this.context
+        ? createPlayout(this.context, this.controller.signal) : Promise.resolve(null);
       const peer = this.peer = new RTCPeerConnection();
       const speaker = this.speaker = new Audio();
       speaker.autoplay = true;
@@ -145,10 +149,14 @@ export class RealtimeDrop {
       const sdp = await response.text();
       if (this.closed) return;
       if (response.headers.get("x-vox-protocol") === "live") {
+        const playout = await Promise.race([preparing, new Promise<null>(done => setTimeout(() => done(null), 1500))]);
+        if (!playout) void preparing.then(late => late?.close());
+        if (this.closed) { playout?.close(); return; }
         this.duplex = new LiveConversation(this.hooks, event => this.send(event), speaker, demo, assistant, introduction);
-        this.duplex.watch(stream, this.context);
+        this.duplex.watch(stream, this.context, playout);
         this.context = undefined;
       } else {
+        void preparing.then(unused => unused?.close());
         this.meter = watchFloor(stream, speaker, this.context, this.hooks.flow, sample => {
           if (this.closed || this.duck === sample.duck) return;
           this.duck = sample.duck;
@@ -307,7 +315,8 @@ export class RealtimeDrop {
         this.completed.add(event.item_id);
         if (!text) {
           if (this.provisional) { this.interrupt(); this.provisionalGuest(false); }
-          if (event.item_id === this.cutIn) this.releaseCutIn(false);
+          // A noise with no words in it: carry on with the answer.
+          if (event.item_id === this.cutIn) this.releaseCutIn(true, true);
           return;
         }
         const flow = this.hooks.flow;
@@ -322,7 +331,9 @@ export class RealtimeDrop {
         this.hooks.turn("you", text, event.item_id);
         if (this.closed) return;
         if (aside(text, this.guest, this.assistant) || (event.item_id === this.hearing && quickInterjection(text) === "stop")) {
-          if (this.cutIn && !this.active && !this.playing) {
+          if (event.item_id === this.cutIn && quickInterjection(text) !== "stop") {
+            this.releaseCutIn(true, true); // Meant for someone else.
+          } else if (this.cutIn && !this.active && !this.playing) {
             this.releaseCutIn(false);
             this.suppressed = true;
           } else this.interrupt();

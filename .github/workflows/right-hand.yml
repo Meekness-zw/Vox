@@ -1,0 +1,95 @@
+# Started by the Auvryx admin AI (fix_code). A coding agent writes the change,
+# the checks run, and only then is it saved to its own branch. Publishing is a
+# separate step the owner confirms in the app.
+#
+# The job that runs the agent can't write to the repository, and the checks,
+# which run the code it wrote, never see the API key.
+name: Right hand
+run-name: right-hand ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { required: true, type: string }
+      title: { required: true, type: string }
+      task: { required: true, type: string }
+
+permissions: {}
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CLAUDE_CODE_VERSION: latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install the project
+        run: |
+          npm ci
+          python -m venv bot-service/.venv
+          bot-service/.venv/bin/pip install -q -r bot-service/requirements.txt
+          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: Write the change
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TITLE: ${{ inputs.title }}
+          TASK: ${{ inputs.task }}
+        run: bash scripts/right-hand/write.sh
+      - name: First check
+        id: first
+        continue-on-error: true
+        run: bash scripts/right-hand/check.sh
+      - name: Correct what the checks found
+        if: steps.first.outcome == 'failure'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TITLE: ${{ inputs.title }}
+          TASK: ${{ inputs.task }}
+        run: bash scripts/right-hand/write.sh "$RUNNER_TEMP/check.log"
+      - name: Type check and tests
+        if: steps.first.outcome == 'failure'
+        run: bash scripts/right-hand/check.sh
+      - name: Pack the change
+        run: |
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/out/change.patch"
+          test -s "$RUNNER_TEMP/out/change.patch" || { echo "No change was needed or made."; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: change, path: "${{ runner.temp }}/out", retention-days: 14 }
+
+  save:
+    needs: work
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: change, path: "${{ runner.temp }}/out" }
+      - name: Save it on its own branch
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          [[ "$JOB_ID" =~ ^job_[0-9a-f-]{36}$ ]] || { echo "Unexpected job id"; exit 1; }
+          if grep -q "sk-ant-" "$RUNNER_TEMP/out/change.patch" "$RUNNER_TEMP/out/summary.txt"; then echo "A key is in the change."; exit 1; fi
+          git apply --index "$RUNNER_TEMP/out/change.patch"
+          if git diff --cached --name-only | grep -E '^(\.github/|scripts/right-hand/|\.env)'; then
+            echo "These files can't be changed this way."; exit 1
+          fi
+          git config user.name "Auvryx admin AI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "right-hand/$JOB_ID"
+          { printf '%s\n\n' "$TITLE"; head -c 900 "$RUNNER_TEMP/out/summary.txt"; printf '\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n'; } > "$RUNNER_TEMP/message"
+          git commit -q -F "$RUNNER_TEMP/message"
+          git push origin "right-hand/$JOB_ID"

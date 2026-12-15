@@ -7,8 +7,10 @@ import {
   findUserByEmail,
   createWorkspaceWithOwner,
   isDbEnabled,
+  openInvitationFor,
   consumeWidgetRateLimit,
 } from "@/lib/repository";
+import { resendInvitation } from "@/lib/client-onboarding";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { signSession } from "@/lib/auth/session";
 import { setSessionCookie, clearSessionCookie } from "@/lib/auth/session-cookies";
@@ -149,6 +151,14 @@ export async function signup(
   try {
     if (await findUserByEmail(email)) {
       return { error: "An account with that email already exists." };
+    }
+    // Their bot may be waiting in the account they were invited to. A second,
+    // empty account would leave them locked out of it.
+    const invite = await openInvitationFor(email);
+    if (invite) {
+      return { error: await resendInvitation(invite)
+        ? "You already have an account waiting. We've just emailed you a link to open it."
+        : "You already have an account waiting. Open the invitation link we emailed you to join it." };
     }
   } catch (error) {
     if (isDatabaseUnavailable(error)) {

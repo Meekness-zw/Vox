@@ -1,5 +1,6 @@
 import type { ConversationController, Utterance } from "./conversation-controller";
 import { isEndCommand } from "./conversation-controller";
+import type { Playout } from "./playout";
 import { aside, guestName, invitesGuest } from "./voice-conversation";
 import { quickInterjection, unfinished, fillerOnly, turnDelay } from "../voice/turn-taking";
 
@@ -26,6 +27,10 @@ function level(stream: MediaStream, ctx: AudioContext) {
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
   ctx.createMediaStreamSource(stream).connect(analyser);
+  return measure(analyser);
+}
+
+function measure(analyser: AnalyserNode) {
   const samples = new Float32Array(analyser.fftSize);
   return { analyser, samples, rms() {
     analyser.getFloatTimeDomainData(samples);
@@ -70,31 +75,45 @@ export class Floor {
  * microphone and playback separately. Quiet/non-correlated audio is never
  * forwarded to any additional service by the meter. */
 export function watchFloor(stream: MediaStream, speaker: HTMLAudioElement, context: AudioContext | undefined,
-  flow: ConversationController | undefined, update: (sample: ReturnType<Floor["sample"]>) => void, outputMeter?: VoiceHooks["outputMeter"]) {
+  flow: ConversationController | undefined, update: (sample: ReturnType<Floor["sample"]> & { incoming: number }) => void, outputMeter?: VoiceHooks["outputMeter"],
+  playout?: Playout | null, silent = () => speaker.muted) {
   const floor = new Floor();
-  let mic: ReturnType<typeof level> | undefined, remote: typeof mic;
+  let mic: ReturnType<typeof level> | undefined, remote: typeof mic, audible: typeof mic;
+  // With a playout the sound leaves the speaker a moment after it is metered.
+  const recent: number[] = [];
   let speech = false, muted = false, lastVoice = -Infinity, talking = false;
   try { if (context) mic = level(stream, context); } catch { /* Some browsers lack media source support. */ }
   return setInterval(() => {
     if (!remote && context && speaker.srcObject instanceof MediaStream) {
-      try { remote = level(speaker.srcObject, context); outputMeter?.(remote.analyser); } catch { context = undefined; }
+      try { remote = level(speaker.srcObject, context); 
+        if (playout) { playout.attach(speaker.srcObject); audible = measure(playout.meter); }
+        outputMeter?.((audible ?? remote).analyser);
+      } catch { context = undefined; }
     }
-    const input = mic?.rms() ?? 0, output = remote?.rms() ?? 0;
+    const input = mic?.rms() ?? 0, incoming = remote?.rms() ?? 0;
+    const heard = audible ?? remote;
+    let output = heard === remote ? incoming : heard?.rms() ?? 0;
+    const direct = output;
+    if (audible) {
+      recent.push(output);
+      if (recent.length > 5) recent.shift();
+      output = Math.max(...recent);
+    }
     let cross = 0;
-    if (mic && remote && input > 0.004 && output > 0.008) {
-      for (let i = 0; i < mic.samples.length; i++) cross += mic.samples[i] * remote.samples[i];
+    if (mic && heard && input > 0.004 && direct > 0.008) {
+      for (let i = 0; i < mic.samples.length; i++) cross += mic.samples[i] * heard.samples[i];
     }
     const now = performance.now();
-    const sample = floor.sample(now, input, output, Math.abs(cross) > 0.87 * input * output * 1024);
+    const sample = floor.sample(now, input, output, cross !== 0 && Math.abs(cross) > 0.87 * input * direct * 1024);
     if (sample.speech) {
       if (!speech) flow?.mark(now - lastVoice < 1600 ? "resumed" : "speech_start");
       lastVoice = now;
     } else if (speech) flow?.mark("pause");
     if (sample.talking && !talking) flow?.mark("audio_received");
     if (sample.duck && !muted) flow?.mark("overlap");
-    update(sample);
-    if (sample.duck && !muted && speaker.muted) flow?.mark("suppressed");
-    if (sample.talking && !speaker.muted && (!talking || muted)) flow?.mark("play_estimate");
+    update({ ...sample, incoming });
+    if (sample.duck && !muted && silent()) flow?.mark("suppressed");
+    if (sample.talking && !silent() && (!talking || muted)) flow?.mark("play_estimate");
     if (!sample.talking && talking) flow?.mark("playback_end");
     muted = sample.duck;
     speech = sample.speech;
@@ -140,6 +159,13 @@ export class LiveConversation {
   private committedRow = "";
   private pendingInput = false;
   private muted = false;
+  private playout?: Playout | null;
+  private silent = false;
+  /** An overlap being weighed: was it a noise, someone else, or for us? */
+  private overlap?: { at: number; last: number; paused: boolean; addressed: boolean; side: boolean; replyAt: number; nudged: boolean };
+  /** When the incoming voice went quiet. Zero while it is talking. */
+  private quietIn = 1;
+  private waitingCaptions: { at: number; event: LiveEvent }[] = [];
 
   constructor(hooks: VoiceHooks, send: (event: object) => void, speaker: HTMLAudioElement, demo: boolean, assistant = "", introduction = "") {
     this.assistant = assistant;
@@ -150,25 +176,98 @@ export class LiveConversation {
     this.demo = demo;
   }
 
-  watch(stream: MediaStream, context?: AudioContext) {
+  watch(stream: MediaStream, context?: AudioContext, playout?: Playout | null) {
     this.ctx = context;
-    this.tick = watchFloor(stream, this.speaker, context, this.hooks.flow, ({ talking, speech, duck, active }) => {
+    this.playout = playout;
+    // The playout is the speaker now. The element only keeps the call flowing.
+    if (playout) this.speaker.muted = true;
+    this.tick = watchFloor(stream, this.speaker, context, this.hooks.flow, ({ talking, speech, duck, active, incoming }) => {
       const now = performance.now();
-      this.voiceActive = talking;
+      if (playout) this.weigh(now, duck, incoming);
+      this.voiceActive = playout ? !this.quietFor(now, 280) : talking;
       if (speech) this.micAt = now;
       if (active) this.lastActive = now;
-      if (duck && !this.duck) this.hooks.interrupted?.();
+      if (!playout && duck && !this.duck) this.hooks.interrupted?.();
       this.duck = duck;
-      if (!talking) this.awaitingAudio = false;
+      if (!this.voiceActive) this.awaitingAudio = false;
       this.syncSpeaker();
-      this.setSpeaking((talking || now < this.captionUntil) && !this.speaker.muted);
+      this.setSpeaking((talking || now < this.captionUntil) && !this.silent);
       if (!this.work && now - this.lastActive > 120_000) this.hooks.idle();
-    }, this.hooks.outputMeter);
+    }, this.hooks.outputMeter, playout, () => this.silent);
   }
 
   private syncSpeaker() {
-    const muted = performance.now() < this.pauseUntil || this.held || this.duck || !!this.introduction || this.awaitingAudio;
-    if (this.speaker.muted !== muted) this.speaker.muted = muted;
+    const discard = this.held || !!this.introduction || this.awaitingAudio;
+    const pause = performance.now() < this.pauseUntil || this.duck || !!this.overlap?.paused;
+    this.silent = discard || pause;
+    if (this.playout) this.playout.set(discard ? "drop" : pause ? "hold" : "play");
+    else if (this.speaker.muted !== this.silent) this.speaker.muted = this.silent;
+  }
+
+  /** Silence now and throw away anything still waiting to be said. */
+  private hush() {
+    this.silent = true;
+    this.overlap = undefined;
+    this.waitingCaptions = [];
+    this.speaker.muted = true;
+    this.playout?.set("drop");
+  }
+
+  private quietFor(now: number, ms: number) {
+    return this.quietIn > 0 && now - this.quietIn >= ms;
+  }
+
+  /**
+   * Something was heard while the assistant was talking. Its voice is paused
+   * and kept. The model hears the room too, so once it's quiet again: if it
+   * carried on, or the words weren't for it, pick up from the same word. If
+   * they were and it gave way, drop the old sentence and play the new reply.
+   */
+  private weigh(now: number, duck: boolean, incoming: number) {
+    const o = this.overlap;
+    if (incoming > 0.006) {
+      if (o && !o.replyAt && this.quietIn && now - Math.max(this.quietIn, o.at) >= 400) o.replyAt = now;
+      this.quietIn = 0;
+    } else this.quietIn ||= now;
+    const hesitating = now < this.pauseUntil;
+    if (duck || (hesitating && !this.quietIn)) {
+      if (o?.paused) o.last = now;
+      else this.overlap = { at: now, last: now, paused: true, addressed: !duck, side: false, replyAt: 0, nudged: false };
+      return;
+    }
+    if (!o || hesitating) return;
+    const since = now - o.last;
+    const gaveWay = o.replyAt > 0 || (this.quietIn > 0 && now - Math.max(this.quietIn, o.at) >= 400);
+    if (o.addressed && gaveWay) {
+      this.playout?.keep(o.replyAt ? now - o.replyAt + 90 : 0);
+      this.hooks.interrupted?.();
+      const from = o.replyAt ? o.replyAt - 600 : Infinity;
+      this.overlap = undefined;
+      this.releaseCaptions(from);
+      return;
+    }
+    if (o.paused) {
+      // The hold itself lasts 350 ms after the last sound, so a click or a
+      // cough resumes at once. Longer speech gets a moment for its words.
+      const brief = o.last - o.at < 800;
+      if (o.side || (o.addressed ? since > 500 : brief || since > 300)) {
+        o.paused = false;
+        this.releaseCaptions(0);
+      }
+      return;
+    }
+    // It stopped itself for something that wasn't meant for it.
+    if (!o.addressed && !o.nudged && this.quietIn && this.quietIn < o.last + 300 && this.quietIn > o.at && now - this.quietIn > 1000) {
+      o.nudged = true;
+      this.append("instructions", "That sound was not for you. If you stopped partway through a sentence, carry on from that exact point without restarting or mentioning it. If you had finished, stay silent.");
+    }
+    if (since > 2500) this.overlap = undefined;
+  }
+
+  private releaseCaptions(from: number) {
+    const waiting = this.waitingCaptions;
+    this.waitingCaptions = [];
+    for (const { at, event } of waiting) if (at >= from) this.caption(event);
   }
 
   private captionUntil = 0;
@@ -222,7 +321,8 @@ export class LiveConversation {
   }
 
   interrupt() {
-    this.held = this.speaker.muted = true;
+    this.held = true;
+    this.hush();
     if (this.voiceActive || this.speaking) this.hooks.interrupted?.();
     this.awaitingAudio = this.voiceActive;
     this.hooks.flow?.mark("suppressed");
@@ -240,7 +340,19 @@ export class LiveConversation {
     const role = event.type === "session.input_transcript.delta" ? "you"
       : event.type === "session.output_transcript.delta" ? "ai" : null;
     if (!role || !event.delta || (role === "you" && this.muted)) return;
-    if (role === "ai" && (performance.now() < this.pauseUntil || this.held || this.awaitingAudio || this.duck || !!this.introduction)) return;
+    if (role === "ai") {
+      if (this.held || this.awaitingAudio || this.introduction) return;
+      if (performance.now() < this.pauseUntil || this.duck || this.overlap?.paused) {
+        if (this.playout) this.waitingCaptions.push({ at: performance.now(), event });
+        return;
+      }
+    }
+    this.caption(event);
+  }
+
+  private caption(event: LiveEvent) {
+    const role = event.type === "session.input_transcript.delta" ? "you" : "ai";
+    if (!event.delta) return;
     this.lastActive = performance.now();
     const start = event.start_ms ?? this.lastActive;
     let row = this.rows[role];
@@ -280,7 +392,7 @@ export class LiveConversation {
         this.introRow = row.id;
       }
       this.introduction = (this.introPrefix + " " + text).trim();
-      this.speaker.muted = true;
+      this.hush();
     }
     const words = text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim();
     const name = this.assistant.toLowerCase().trim();
@@ -295,7 +407,14 @@ export class LiveConversation {
     // while the latest caption contains evidence of a continuing thought.
     this.pauseUntil = this.pendingInput ? performance.now() + budget : 0;
     const revision = this.revision = this.hooks.flow?.revise(row.id, this.introduction || text, this.pendingInput);
-    if (closing || side || cue === "stop") {
+    const overlap = this.overlap;
+    if (overlap) {
+      overlap.side = side || cue === "resume";
+      overlap.addressed = !overlap.side && !fillerOnly(text);
+    }
+    if (side && overlap && !this.held) {
+      // Said to someone else over the assistant: it carries on where it was.
+    } else if (closing || side || cue === "stop") {
       if (!this.held) this.interrupt();
     } else if (!this.introduction) {
       this.held = false;
@@ -392,7 +511,8 @@ export class LiveConversation {
   close() {
     if (this.stopped) return;
     this.stopped = true;
-    this.speaker.muted = true;
+    this.hush();
+    this.playout?.close();
     this.epoch++;
     clearTimeout(this.workTimer);
     this.pendingWork = undefined;

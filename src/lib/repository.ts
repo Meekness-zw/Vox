@@ -1396,6 +1396,21 @@ export async function getTeamInvitation(tokenHash: string) {
   return rows[0] ?? null;
 }
 
+/** Someone who was invited but hasn't joined: they should join, not start a second account. */
+export async function openInvitationFor(email: string) {
+  if (!sql) return null;
+  const [invite] = await sql`
+    select i.id, i.email, i.workspace_id, w.name as business from team_invitations i join workspaces w on w.id = i.workspace_id
+    where lower(i.email) = ${email.toLowerCase()} and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()
+    order by i.created_at desc limit 1`;
+  return invite ? { id: String(invite.id), email: String(invite.email), business: String(invite.business) } : null;
+}
+
+export async function setInvitationToken(id: string, tokenHash: string) {
+  if (!sql) return;
+  await sql`update team_invitations set token_hash = ${tokenHash} where id = ${id} and accepted_at is null`;
+}
+
 export async function acceptTeamInvitation(opts: {
   tokenHash: string; name: string; passwordHash: string;
 }) {

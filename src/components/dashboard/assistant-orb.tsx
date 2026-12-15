@@ -1954,12 +1954,11 @@ export function AssistantOrb({
     );
   }
 
-  const demoControl = (
-    <button type="button" onClick={() => demo ? closeOrb() : startDemoRef.current("")}
-      aria-pressed={demo}
-      title={demo ? "End demo and clear this conversation" : "Start a fresh voice session without workspace access or personal memory"}
-      className={cn("whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-medium", demo ? "bg-ink text-white" : "text-ink/75 hover:bg-white/80")}>
-      {demo ? "End demo" : "Client demo"}
+  // Only while a guest is in the room (started by introducing them out loud).
+  const demoControl = demo && (
+    <button type="button" onClick={closeOrb} title="End this and clear the conversation"
+      className="whitespace-nowrap rounded-full bg-ink px-2.5 py-2 text-xs font-medium text-white">
+      End demo
     </button>
   );
 

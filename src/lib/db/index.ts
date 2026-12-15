@@ -796,6 +796,29 @@ create table if not exists audit_events (
 );
 create index if not exists audit_events_ws_idx on audit_events (workspace_id, created_at desc);
 
+-- Errors from the website's server, grouped, so the admin's AI can see what broke.
+create table if not exists system_errors (
+  id text primary key,
+  source text not null,
+  route text not null default '',
+  message text not null,
+  stack text not null default '',
+  seen integer not null default 1,
+  first_seen timestamptz not null default now(),
+  last_seen timestamptz not null default now()
+);
+create index if not exists system_errors_seen_idx on system_errors (last_seen desc);
+alter table system_errors enable row level security;
+-- A copy of records taken just before the admin's AI changes or merges them.
+create table if not exists system_snapshots (
+  id text primary key,
+  reason text not null,
+  created_by text not null,
+  data jsonb not null,
+  created_at timestamptz not null default now()
+);
+alter table system_snapshots enable row level security;
+
 create table if not exists webhook_events (
   id text primary key,
   provider text not null,

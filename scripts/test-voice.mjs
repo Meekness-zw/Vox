@@ -200,6 +200,42 @@ await Promise.all([
     assert.equal(f.turns.length, 0);
   })(),
 ]);
+// Cut-ins over a pausable speaker: a noise or someone else's conversation
+// resumes the same sentence. Words for the assistant drop it.
+{
+  const overlapped = ({ said, speechMs = 120, yields, replies }) => {
+    const f = fixture(), calls = [], clock = performance.now;
+    let now = 10_000;
+    performance.now = () => now;
+    try {
+      f.live.playout = { set: mode => { if (calls.at(-1) !== mode) calls.push(mode); }, keep: ms => calls.push("keep " + ms), close() {} };
+      const tick = (duck, incoming) => { now += 30; f.live.weigh(now, duck, incoming); f.live.duck = duck; f.live.syncSpeaker(); };
+      for (let i = 0; i < 20; i++) tick(false, .05);
+      const start = now, speechEnd = start + speechMs + 350;
+      let resumedAt = 0, told = false;
+      while (now < start + speechMs + 3200) {
+        const t = now - start;
+        if (said && !told && t > Math.min(200, speechMs)) { told = true; f.say(said, 1000); }
+        tick(now < speechEnd, (yields && t > 300 && !(replies && t > replies)) ? 0 : .05);
+        if (!resumedAt && calls.at(-1) === "play" && calls.includes("hold")) resumedAt = now - speechEnd;
+      }
+      return { calls: [...calls], resumedAt, sent: f.sent.map(e => e.content ?? "") };
+    } finally { performance.now = clock; f.live.close(); }
+  };
+  const noise = overlapped({});
+  assert.deepEqual(noise.calls, ["play", "hold", "play"]);
+  assert.ok(noise.resumedAt <= 60, "A noise resumes straight away " + noise.resumedAt);
+  assert.deepEqual(overlapped({ said: "John, please close the door.", speechMs: 1200 }).calls, ["play", "hold", "play"]);
+  assert.deepEqual(overlapped({ said: "Mm-hmm" }).calls, ["play", "hold", "play"]);
+  const real = overlapped({ said: "What about the March invoices?", speechMs: 1200, yields: true, replies: 1400 });
+  assert.equal(real.calls[1], "hold");
+  assert.match(real.calls[2], /^keep \d+$/);
+  assert.equal(real.calls.at(-1), "play");
+  const stop = overlapped({ said: "Stop.", speechMs: 400, yields: true });
+  assert.equal(stop.calls.at(-1), "drop");
+  assert.ok(overlapped({ yields: true }).sent.some(t => /carry on from that exact point/.test(t)));
+  assert.ok(!real.sent.some(t => /carry on from that exact point/.test(t)));
+}
 const interrupted = fixture();
 interrupted.say("Meet my client", 0);
 interrupted.say("Stop.", 1500);

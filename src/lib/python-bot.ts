@@ -536,3 +536,12 @@ export async function requestRealtimeAnswer(input: {
   return typeof sdp === "string" && sdp.startsWith("v=0")
     ? { sdp, protocol: protocol === "live" ? "live" : "realtime" } : null;
 }
+
+/** Recent warnings and errors from the bot service, newest first. */
+export async function botServiceLogs(search?: string): Promise<{ at: string; level: string; message: string }[]> {
+  const response = await fetch(`${baseUrl()}/v1/logs?${new URLSearchParams({ search: search ?? "" })}`, {
+    headers: headers(), cache: "no-store", signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw new Error(`The bot service answered with ${response.status}.`);
+  return ((await response.json()) as { entries: { at: string; level: string; message: string }[] }).entries;
+}

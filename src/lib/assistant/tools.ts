@@ -38,6 +38,7 @@ import type { Agent, BotBillingStatus, BotRequestStatus, BusinessDocumentType, S
 import type { AssistantContext, AssistantTool, ToolResult } from "./types";
 import { powerToolsFor } from "./power-tools";
 import { launchToolsFor } from "./launch-tools";
+import { opsToolsFor } from "./ops-tools";
 
 /* ---- Argument helpers --------------------------------------------------- */
 
@@ -813,7 +814,7 @@ function forAdmin(tool: AssistantTool): AssistantTool {
 
 export function toolsFor(ctx: AssistantContext): AssistantTool[] {
   const tools = ctx.mode === "admin"
-    ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx), ...launchToolsFor(ctx)]
+    ? [...adminOnlyTools, ...businessTools.map(forAdmin), ...powerToolsFor(ctx), ...launchToolsFor(ctx), ...opsToolsFor(ctx)]
     : [...businessTools, ...powerToolsFor(ctx)];
   return ctx.supporting || ctx.embedded ? tools : [...tools, delegateTool(tools)];
 }

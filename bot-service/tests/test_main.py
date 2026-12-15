@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 import unittest
@@ -31,6 +32,18 @@ def request(language: str = "English + Shona", content: str = "hello") -> ReplyR
         knowledge="HOURS: Monday to Friday 09:00 to 17:00\nSERVICES: Repairs",
         channel="voice",
     )
+
+
+class LogTests(unittest.TestCase):
+    def test_logs_need_the_token_and_hide_keys(self):
+        with patch.dict(os.environ, {"VOX_BOT_SERVICE_TOKEN": "secret"}):
+            logging.getLogger("vox.bot").warning("Provider said no to Bearer abcdefghijklmnop")
+            client = TestClient(app)
+            self.assertEqual(client.get("/v1/logs").status_code, 401)
+            response = client.get("/v1/logs?search=provider said", headers={"Authorization": "Bearer secret"})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("[key]", response.json()["entries"][0]["message"])
+            self.assertNotIn("abcdefghijklmnop", response.text)
 
 
 class CompanyDemoTests(unittest.TestCase):

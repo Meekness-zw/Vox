@@ -83,6 +83,15 @@ tested before the next one starts.
 - [x] Pages and documents open in Auvryx in a new tab; the key can be reset at any time
 - [ ] Database tables created live (`npm run db:migrate`)
 
+## The admin AI as a right hand
+
+- [x] Sees server errors, bot service warnings and failed jobs, and checks one client's health
+- [x] Merges a client's two accounts into one; sign-up no longer makes a second account for someone invited
+- [x] Looks up the database and runs migrations: tried and undone first, copied, then confirmed
+- [x] Reads the code, has fixes written and tested, publishes and undoes them on the owner's word
+- [ ] Error and snapshot tables created live (`npm run db:migrate`)
+- [ ] `GITHUB_CODE_TOKEN` on Vercel and `ANTHROPIC_API_KEY` in GitHub Actions secrets (owner task)
+
 ## Bot orientation (new bot interviews the owner)
 
 - [x] "Start orientation" on each bot's page, for the owner or an admin

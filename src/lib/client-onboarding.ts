@@ -10,6 +10,7 @@ import {
   findUserByEmail,
   getAdminBotRequest,
   getWorkspaceSubscription,
+  setInvitationToken,
   updateAgentBilling,
   updateBotRequest,
   upsertAgent,
@@ -72,6 +73,32 @@ export async function inviteOwner(input: {
     }
   }
   return { link, emailed };
+}
+
+/**
+ * They were invited but went to sign up instead. Email them a fresh link, so
+ * they join the account that has their bot rather than starting an empty one.
+ */
+export async function resendInvitation(invite: { id: string; email: string; business: string }): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false;
+  const token = randomBytes(32).toString("base64url");
+  try {
+    const { error } = await new Resend(process.env.RESEND_API_KEY).emails.send({
+      from: process.env.INVITE_FROM_EMAIL ?? process.env.INVOICE_FROM_EMAIL ?? "hello@auvryx.com",
+      to: invite.email,
+      subject: `Your Auvryx account for ${invite.business}`,
+      text: [
+        "Hi,", "", `Your Auvryx account for ${invite.business} is already set up and waiting for you. Choose your password and sign in here:`,
+        `${appUrl()}/invite/${token}`, "", "If you didn't ask for this, you can ignore it.",
+      ].join("\n"),
+    });
+    if (error) return false;
+    // Only now does the new link replace the old one.
+    await setInvitationToken(invite.id, createHash("sha256").update(token).digest("hex"));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
