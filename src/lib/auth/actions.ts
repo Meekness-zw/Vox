@@ -12,6 +12,7 @@ import {
 } from "@/lib/repository";
 import { resendInvitation } from "@/lib/client-onboarding";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { isVoxAdmin } from "@/lib/admin";
 import { signSession } from "@/lib/auth/session";
 import { setSessionCookie, clearSessionCookie } from "@/lib/auth/session-cookies";
 
@@ -149,7 +150,8 @@ export async function signup(
     };
   }
   try {
-    if (await findUserByEmail(email)) {
+    // A password signup provides no proof that the applicant owns this address.
+    if (isVoxAdmin(email) || await findUserByEmail(email)) {
       return { error: "An account with that email already exists." };
     }
     // Their bot may be waiting in the account they were invited to. A second,

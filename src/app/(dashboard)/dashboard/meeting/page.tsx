@@ -54,7 +54,7 @@ export default async function MeetingPage() {
         figures: [
           { label: "Calls answered", value: formatNumber(kpis.callsAnswered), note: delta(kpis.callsAnsweredDelta) },
           { label: "Chats", value: formatNumber(kpis.chatEngagement), note: delta(kpis.chatEngagementDelta) },
-          { label: "Satisfaction", value: `${kpis.csat}`, note: delta(kpis.csatDelta) },
+          { label: "Estimated sentiment", value: `${kpis.csat}`, note: delta(kpis.csatDelta) },
         ],
       },
       {
@@ -63,7 +63,7 @@ export default async function MeetingPage() {
         ask: "Talk me through bookings and conversion. What is working and what is not?",
         figures: [
           { label: "Appointments", value: formatNumber(kpis.appointmentsBooked), note: delta(kpis.appointmentsDelta) },
-          { label: "Conversion", value: `${kpis.conversionRate}%`, note: delta(kpis.conversionDelta) },
+          { label: "Booking conversion", value: `${kpis.conversionRate}%`, note: delta(kpis.conversionDelta) },
         ],
       },
       {

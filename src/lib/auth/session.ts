@@ -87,7 +87,8 @@ export async function verifySession(
   token: string | undefined
 ): Promise<SessionPayload | null> {
   if (!token) return null;
-  const [body, sig] = token.split(".");
+  const [body, sig, extra] = token.split(".");
+  if (extra !== undefined) return null;
   if (!body || !sig) return null;
   if (!signaturesMatch(await hmac(body), sig)) return null;
   try {
@@ -100,7 +101,7 @@ export async function verifySession(
       typeof payload.email !== "string" ||
       typeof payload.name !== "string" ||
       typeof payload.exp !== "number" ||
-      payload.exp * 1000 < Date.now()
+      payload.exp * 1000 <= Date.now()
     ) return null;
     return payload;
   } catch {

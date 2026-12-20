@@ -10,7 +10,8 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { listAgents, listConversations } from "@/lib/repository";
 import { getAnalytics } from "@/lib/analytics";
-import { getSession } from "@/lib/auth/session-cookies";
+import { DailyPriorities } from "@/components/dashboard/daily-priorities";
+import { requireSession } from "@/lib/auth/session-cookies";
 import { formatNumber, timeAgo } from "@/lib/utils";
 import { isVoxAdmin } from "@/lib/admin";
 import { getOrientation } from "@/lib/assistant/orientation";
@@ -28,10 +29,11 @@ const channelIcon = {
 export const dynamic = "force-dynamic";
 
 export default async function OverviewPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
-  const session = await getSession();
+  const session = await requireSession();
+  const inbox = ["Owner", "Admin", "Agent"].includes(session.role ?? "");
   const { welcome } = await searchParams;
   const [conversations, analytics] = await Promise.all([
-    listConversations(session?.workspaceId),
+    inbox ? listConversations(session.workspaceId) : [],
     getAnalytics(session?.workspaceId),
   ]);
   const isClientManager = Boolean(session && (session.actingAsWorkspace || !isVoxAdmin(session.email)) && ["Owner", "Admin"].includes(session.role ?? ""));
@@ -60,6 +62,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             welcome={welcome === "1"}
           />
         )}
+        {inbox && <DailyPriorities session={session} />}
         {/* KPI row */}
         <div className="ws-metrics grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
@@ -70,7 +73,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           />
           <StatCard
             icon={<TrendingUp size={17}/>}
-            label="Conversion rate"
+            label="Booking conversion"
             value={`${kpis.conversionRate}%`}
             delta={kpis.conversionDelta}
           />
@@ -115,7 +118,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           <Card>
             <CardHeader>
               <CardTitle>Outcomes</CardTitle>
-              <p className="text-sm text-muted-foreground">This month</p>
+              <p className="text-sm text-muted-foreground">Last 14 days</p>
             </CardHeader>
             <CardContent>
               <OutcomeChart data={outcomes} />
@@ -141,24 +144,24 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-1 lg:grid-cols-1">
             <StatCard
-              label="Chat engagement"
+              label="Message threads"
               value={formatNumber(kpis.chatEngagement)}
               delta={kpis.chatEngagementDelta}
             />
             <StatCard
-              label="Customer satisfaction"
+              label="Estimated sentiment"
               value={kpis.csat.toFixed(1)}
               suffix="/ 5"
               delta={kpis.csatDelta}
             />
             <StatCard
-              label="Agent utilization"
+              label="Without a transfer"
               value={`${kpis.agentUtilization}%`}
               delta={kpis.agentUtilizationDelta}
             />
           </div>
 
-          <Card className="lg:col-span-2">
+          {inbox && <Card className="lg:col-span-2">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
               <CardTitle>Recent conversations</CardTitle>
               <Link
@@ -174,7 +177,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                 return (
                   <Link
                     key={c.id}
-                    href="/dashboard/conversations"
+                    href={`/dashboard/conversations?conversation=${encodeURIComponent(c.id)}`}
                     className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
                   >
                     <div className="flex size-9 items-center justify-center rounded-full bg-accent text-accent-foreground">
@@ -198,7 +201,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                 );
               })}
             </CardContent>
-          </Card>
+          </Card>}
         </div>
 
         <SystemStatus workspaceId={session?.workspaceId} />

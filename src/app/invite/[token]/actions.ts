@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
 import { accountContents, mergeAccounts } from "@/lib/assistant/merge";
-import { acceptTeamInvitation, findUserByEmail, getTeamInvitation } from "@/lib/repository";
+import { acceptTeamInvitation, claimInvitation, findUserByEmail, getTeamInvitation } from "@/lib/repository";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { signSession } from "@/lib/auth/session";
 import { setSessionCookie } from "@/lib/auth/session-cookies";
@@ -30,16 +30,20 @@ export async function acceptInvitation(token: string, formData: FormData) {
       const moved = await sql!.begin(async (tx) => {
         const old = await accountContents(tx, existing.workspaceId);
         if (old.people.length !== 1 || old.bots || old.conversations || old.subscription) return false;
+        const role = await claimInvitation(tx, invite.id, tokenHash);
         await mergeAccounts(tx, { from: existing.workspaceId, into, by: existing.email });
+        await tx`update users set role=${role} where workspace_id=${into} and id=${existing.id}`;
         return true;
       }).catch((error) => { console.error("Joining an invited account failed", error); return false; });
       if (!moved) back("account");
+    } else {
+      await sql!.begin(tx => claimInvitation(tx, invite.id, tokenHash));
     }
     user = await findUserByEmail(String(invite.email));
   } else {
     user = await acceptTeamInvitation({ tokenHash, name, passwordHash: hashPassword(password) });
   }
-  if (!user) throw new Error("Could not create the account.");
+  if (!user || user.status !== "active" || user.workspaceId !== invite.workspace_id) throw new Error("Could not create the account.");
   await setSessionCookie(await signSession({
     userId: user.id, workspaceId: user.workspaceId, email: user.email, name: user.name,
   }));

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getSession } from "@/lib/auth/session-cookies";
+import { requireFinancialManager } from "@/lib/auth/session-cookies";
 import { createInvoice } from "@/lib/invoices";
 import { getWorkspaceName } from "@/lib/repository";
 import { BusinessAiLockedError, workspaceHasBusinessAi } from "@/lib/entitlements";
@@ -12,8 +12,7 @@ export async function createInvoiceAction(
   _prev: CreateInvoiceState,
   formData: FormData
 ): Promise<CreateInvoiceState> {
-  const session = await getSession();
-  if (!session) return { error: "Not authenticated." };
+  const session = await requireFinancialManager();
   if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) return { error: new BusinessAiLockedError().message };
 
   const contactName = String(formData.get("contactName") ?? "").trim();

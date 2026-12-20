@@ -13,6 +13,7 @@ try {
     "client_invoices", "document_templates", "business_documents",
     "bot_requests", "company_profiles", "team_invitations", "widget_configs",
     "widget_rate_limits", "crm_connections", "crm_deliveries", "audit_events",
+    "quote_reviews", "quote_review_events", "billing_orders", "billing_grants",
     "webhook_events", "accounting_settings", "accounting_accounts", "journal_entries", "journal_lines",
     "business_analyses", "business_research_usage", "conversation_messages",
     "conversation_notes", "conversation_reads", "inbox_notifications",

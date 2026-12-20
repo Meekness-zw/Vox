@@ -22,6 +22,10 @@ assert.equal((await verifySession(token))?.workspaceId, "ws_test");
 const replacement = token.endsWith("x") ? "y" : "x";
 assert.equal(await verifySession(`${token.slice(0, -1)}${replacement}`), null);
 assert.equal(await verifySession("not-a-session"), null);
+assert.equal(await verifySession(token + ".extra"), null);
+assert.equal(await verifySession(await signSession({
+  userId: "u_test", workspaceId: "ws_test", email: "owner@example.com", name: "Owner",
+}, 0)), null);
 
 const schedule = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
   .map((day) => ({ day, enabled: day !== "Sunday", opens: "09:00", closes: "17:00" }));

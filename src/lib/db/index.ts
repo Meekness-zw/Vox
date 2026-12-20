@@ -397,6 +397,24 @@ create index if not exists business_documents_ws_created_idx
 create index if not exists business_documents_conversation_idx
   on business_documents (conversation_id);
 
+create unique index if not exists business_documents_workspace_id_idx on business_documents(workspace_id,id);
+create table if not exists quote_reviews (
+  workspace_id text not null, document_id text not null, state jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key(workspace_id,document_id),
+  foreign key(workspace_id,document_id) references business_documents(workspace_id,id) on delete cascade
+);
+create table if not exists quote_review_events (
+  workspace_id text not null, document_id text not null, seq bigint generated always as identity primary key,
+  actor_id text not null, label text not null, reference text, simulated boolean not null default false,
+  created_at timestamptz not null default now(),
+  foreign key(workspace_id,document_id) references quote_reviews(workspace_id,document_id) on delete cascade
+);
+create index if not exists quote_events_by_document on quote_review_events(workspace_id,document_id,seq desc);
+create unique index if not exists quote_one_simulation on quote_review_events(reference) where simulated;
+alter table quote_reviews enable row level security;
+alter table quote_review_events enable row level security;
+
 -- Double-entry bookkeeping. Monetary values are stored in integer minor units.
 create table if not exists accounting_settings (
   workspace_id text primary key,
@@ -827,6 +845,23 @@ create table if not exists webhook_events (
   completed_at timestamptz
 );
 create index if not exists webhook_events_claimed_idx on webhook_events (claimed_at);
+
+create table if not exists billing_orders (
+  id text primary key, workspace_id text not null references workspaces(id) on delete cascade,
+  actor_id text not null, plan text not null, price_id text not null, amount_cents integer not null check (amount_cents > 0),
+  currency text not null default 'usd', live boolean not null, customer_id text, bot_request_id text,
+  session_id text unique, created_at timestamptz not null default now(), granted_at timestamptz
+);
+create index if not exists billing_orders_workspace on billing_orders(workspace_id, created_at desc);
+create table if not exists billing_grants (
+  subscription_id text not null, period_end timestamptz not null,
+  workspace_id text not null references workspaces(id) on delete cascade,
+  invoice_id text unique not null, event_id text unique not null, price_id text not null,
+  amount_cents integer not null, created_at timestamptz not null default now(),
+  primary key(subscription_id, period_end)
+);
+alter table billing_orders enable row level security;
+alter table billing_grants enable row level security;
 
 -- Enforce the invariants relied on by authentication, tenant routing, and the
 -- admin workflow at the database boundary as well as in application code.

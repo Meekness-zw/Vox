@@ -81,7 +81,7 @@ export function PlanSwitcher({ currentPlanId, botRequestId }: { currentPlanId: s
               <Button
                 className="mt-4 w-full"
                 variant={isCurrent ? "secondary" : "primary"}
-                disabled={isCurrent || loading === plan.id}
+                disabled={isCurrent || !!loading}
                 onClick={() => choose(plan.id)}
               >
                 {loading === plan.id && <Loader2 className="size-4 animate-spin" />}
@@ -91,7 +91,7 @@ export function PlanSwitcher({ currentPlanId, botRequestId }: { currentPlanId: s
                     ? "Contact sales"
                     : currentPlanId === "free"
                       ? "Subscribe"
-                      : "Switch plan"}
+                      : "Manage in Stripe"}
               </Button>
             </div>
           );

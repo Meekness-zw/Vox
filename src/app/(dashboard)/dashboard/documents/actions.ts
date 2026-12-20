@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireSession, requireWorkspaceManager } from "@/lib/auth/session-cookies";
+import { requireFinancialManager, requireWorkspaceManager } from "@/lib/auth/session-cookies";
 import {
   createBusinessDocument,
   defaultDocumentTemplate,
@@ -33,7 +33,7 @@ export async function createDocumentAction(
   _previous: DocumentActionState,
   formData: FormData
 ): Promise<DocumentActionState> {
-  const session = await requireSession();
+  const session = await requireFinancialManager();
   if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) return { error: new BusinessAiLockedError().message };
   const type = String(formData.get("type") ?? "") as BusinessDocumentType;
   const contactName = String(formData.get("contactName") ?? "").trim();
@@ -76,6 +76,7 @@ export async function createDocumentAction(
       },
     });
     revalidatePath("/dashboard/documents");
+    revalidatePath("/dashboard/follow-ups");
     return { ok: true, message: `${item.number} created and saved.` };
   } catch (error) {
     return {

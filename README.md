@@ -8,15 +8,17 @@ The web application runs on Vercel and the real-time Python voice engine runs
 on Railway. Supabase Postgres stores tenant, bot, channel, appointment,
 document, billing, and audit records.
 
+For the daily priorities dashboard, the opt-in quotation pilot and subscription rollout, see the [owner workflow guide](docs/owner-workflows.md).
+
 ## What's built
 
 **Marketing site** (`/`)
-- Landing page, `/features`, `/pricing` (Starter $99 · Growth $299 · Pro $799 · Enterprise custom)
+- Landing page, `/features`, `/pricing` (Starter $99 · Growth $439 · Pro $799 · Enterprise custom)
 - `/demo` — a **live, working AI chat agent**
 
 **Product dashboard** (`/dashboard`)
 - **Overview** — analytics: calls answered, conversion rate, appointments booked,
-  avg. call duration, chat engagement, CSAT, agent utilization + volume and
+  avg. call duration, message threads, estimated sentiment, share without transfers + volume and
   outcome charts (Recharts)
 - **Agents** — list + **Agent Builder** (prompt editor, voice, personality,
   language, business hours, escalation) with a **live test panel**
@@ -28,7 +30,7 @@ document, billing, and audit records.
 - **SMS Messaging** — send and record messages through each workspace's assigned Twilio number
 - **Settings** — team roles/permissions, integrations (CRM, calendar,
   telephony), audit log
-- **Billing** — current plan, usage meters, plan switching via Stripe Checkout,
+- **Billing** — current plan, usage meters, Stripe Checkout for new subscriptions, Stripe portal for existing subscriptions,
   invoices
 
 ### Accounts & auth (multi-tenant)
@@ -179,11 +181,9 @@ or invoices.
 
 **6. Database** — set `DATABASE_URL` (Supabase Postgres) and the dashboard reads
 all client and admin data from Postgres; the
-Agent Builder's **Save** writes through a server action. Initialize + seed with:
-
-```bash
-curl -X POST http://localhost:3000/api/admin/seed
-```
+Agent Builder's **Save** writes through a server action. Initialize an isolated
+database with `npm run db:migrate` after verifying the target. The optional
+`/api/admin/seed` POST requires an authenticated administrator and is disabled in production.
 
 Without `DATABASE_URL`, the same repository (`src/lib/repository.ts`) transparently
 returns in-memory demo data. The live **System status** panel on the dashboard
@@ -202,7 +202,7 @@ chats are persisted as `conversations` (transcript + heuristic summary,
 sentiment, outcome, action items; see `src/lib/conversation.ts`). The dashboard
 overview's KPIs and charts are computed live from those rows via SQL
 aggregations (`src/lib/analytics.ts`) — calls answered, conversion rate,
-appointments booked, avg. duration, chat engagement, CSAT, utilization, plus a
+appointments booked, avg. duration, message threads, inferred sentiment, share without transfers, plus a
 14-day volume series and outcome breakdown.
 
 ## Getting started

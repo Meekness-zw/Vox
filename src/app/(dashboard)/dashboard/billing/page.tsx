@@ -6,7 +6,7 @@ import { PlanSwitcher } from "@/components/dashboard/plan-switcher";
 import { plans } from "@/lib/pricing";
 import { requireSession } from "@/lib/auth/session-cookies";
 import { getWorkspaceSubscription, getWorkspaceUsage } from "@/lib/repository";
-import { confirmStripeCheckout, listStripeInvoices } from "@/lib/stripe";
+import { listStripeInvoices } from "@/lib/stripe";
 
 const planQuotas: Record<string, { voiceMinutes: number; chatConversations: number; agents: number }> = {
   starter: { voiceMinutes: 500, chatConversations: 1_000, agents: 2 },
@@ -17,12 +17,12 @@ const planQuotas: Record<string, { voiceMinutes: number; chatConversations: numb
 };
 
 export default async function BillingPage({ searchParams }: {
-  searchParams: Promise<{ required?: string; botRequest?: string; status?: string; session_id?: string }>;
+  searchParams: Promise<{ required?: string; botRequest?: string; status?: string }>;
 }) {
   const session = await requireSession();
   const params = await searchParams;
-  if (params.status === "success" && params.session_id) {
-    await confirmStripeCheckout(params.session_id, session.workspaceId);
+  if (session.actingAsWorkspace || !["Owner", "Admin", "Bookkeeper"].includes(session.role ?? "")) {
+    return <Topbar title="Billing access required" />;
   }
   const subscription = await getWorkspaceSubscription(session.workspaceId);
   const current = plans.find((p) => p.id === subscription.plan);
@@ -30,7 +30,7 @@ export default async function BillingPage({ searchParams }: {
   periodStart.setUTCDate(1); periodStart.setUTCHours(0, 0, 0, 0);
   const [actualUsage, invoices] = await Promise.all([
     getWorkspaceUsage(session.workspaceId, periodStart.toISOString()),
-    listStripeInvoices(subscription.stripeCustomerId),
+    listStripeInvoices(subscription.stripeCustomerId).catch(() => []),
   ]);
   const quota = planQuotas[subscription.plan] ?? planQuotas.free;
   const usage = [
@@ -50,8 +50,8 @@ export default async function BillingPage({ searchParams }: {
           </div>
         )}
         {params.status === "success" && (
-          <div className="rounded-lg border border-success/25 bg-green-50 p-4 text-sm text-green-800">
-            Payment received. Stripe is confirming your subscription and your bot request will move to review automatically.
+          <div className="rounded-lg border border-primary/25 bg-accent p-4 text-sm">
+            Checkout closed. Your plan below updates after Stripe confirms payment. Refresh to check its status.
           </div>
         )}
         {/* Current plan + usage */}
@@ -96,10 +96,10 @@ export default async function BillingPage({ searchParams }: {
         </Card>
 
         {/* Plans */}
-        <div>
+        {session.role === "Owner" && <div>
           <h2 className="mb-3 text-sm font-semibold">Change plan</h2>
-          <PlanSwitcher currentPlanId={subscription.plan} botRequestId={params.botRequest} />
-        </div>
+          <PlanSwitcher currentPlanId={subscription.status === "cancelled" ? "free" : subscription.plan} botRequestId={params.botRequest} />
+        </div>}
 
         {/* Invoices */}
         <Card>

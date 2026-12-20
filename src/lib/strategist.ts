@@ -67,9 +67,9 @@ export async function buildContext(workspaceId: string) {
         "Customer activity, last 14 days:",
         `Conversations answered: ${analytics.kpis.callsAnswered}`,
         `Appointments booked: ${analytics.kpis.appointmentsBooked}`,
-        `Conversion rate: ${analytics.kpis.conversionRate}%`,
+        `Conversations marked booked: ${analytics.kpis.conversionRate}%`,
         `Average handling time: ${Math.round(analytics.kpis.avgDurationSec)}s`,
-        `Customer satisfaction: ${analytics.kpis.csat}`,
+        `Estimated sentiment out of 5: ${analytics.kpis.csat}`,
         analytics.live ? "" : "Note: these are demo figures, not live data.",
       ].filter(Boolean).join("\n")
     : "No conversation analytics available yet.";

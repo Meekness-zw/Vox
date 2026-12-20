@@ -1,3 +1,4 @@
+import { isVoxAdmin } from "@/lib/admin";
 import { sql, isDbEnabled } from "@/lib/db";
 import {
   agents as mockAgents,
@@ -1292,6 +1293,7 @@ export async function createWorkspaceWithOwner(opts: {
 export async function acceptInvitationByEmail(opts: { email: string; name: string; passwordHash: string }): Promise<DbUser | null> {
   if (!sql) return null;
   const email = opts.email.toLowerCase();
+  if (isVoxAdmin(email)) return null;
   const [invite] = await sql`
     select * from team_invitations
     where email = ${email} and accepted_at is null and revoked_at is null and expires_at > now()
@@ -1302,7 +1304,7 @@ export async function acceptInvitationByEmail(opts: { email: string; name: strin
     await tx`
       insert into users (id, workspace_id, email, password_hash, name, role)
       values (${id}, ${invite.workspace_id}, ${email}, ${opts.passwordHash}, ${opts.name}, ${invite.role})`;
-    await tx`update team_invitations set accepted_at = now() where id = ${invite.id}`;
+    await claimInvitation(tx, invite.id, invite.token_hash);
   });
   return {
     id, workspaceId: String(invite.workspace_id), email, passwordHash: opts.passwordHash,
@@ -1376,6 +1378,7 @@ export async function createTeamInvitation(opts: {
   workspaceId: string; email: string; role: string; tokenHash: string; invitedBy: string;
 }) {
   if (!sql) throw new Error("DATABASE_URL is not set");
+  if (isVoxAdmin(opts.email.trim())) throw new Error("This address cannot be invited.");
   const id = "inv_" + crypto.randomUUID();
   await sql`
     insert into team_invitations
@@ -1393,7 +1396,7 @@ export async function getTeamInvitation(tokenHash: string) {
     where token_hash=${tokenHash} and accepted_at is null and revoked_at is null
       and expires_at > now() limit 1
   `;
-  return rows[0] ?? null;
+  return rows[0] && !isVoxAdmin(String(rows[0].email).trim()) ? rows[0] : null;
 }
 
 /** Someone who was invited but hasn't joined: they should join, not start a second account. */
@@ -1411,6 +1414,16 @@ export async function setInvitationToken(id: string, tokenHash: string) {
   await sql`update team_invitations set token_hash = ${tokenHash} where id = ${id} and accepted_at is null`;
 }
 
+// Run inside the membership transaction. A rotation, revocation or second
+// acceptance must roll back the user insert or workspace move too.
+export async function claimInvitation(tx: import("postgres").TransactionSql, id: string, tokenHash: string) {
+  const [claimed] = await tx`update team_invitations set accepted_at=now()
+    where id=${id} and token_hash=${tokenHash} and accepted_at is null
+      and revoked_at is null and expires_at>clock_timestamp() returning role`;
+  if (!claimed) throw new Error("This invitation is invalid or expired.");
+  return String(claimed.role);
+}
+
 export async function acceptTeamInvitation(opts: {
   tokenHash: string; name: string; passwordHash: string;
 }) {
@@ -1424,7 +1437,7 @@ export async function acceptTeamInvitation(opts: {
       values (${id}, ${invite.workspace_id}, ${invite.email}, ${opts.passwordHash},
         ${opts.name}, ${invite.role})
     `;
-    await tx`update team_invitations set accepted_at=now() where id=${invite.id}`;
+    await claimInvitation(tx, invite.id, opts.tokenHash);
   });
   return findUserByEmail(String(invite.email));
 }

@@ -39,7 +39,7 @@ export default async function BotOverviewPage({ params }: { params: Promise<{ id
         <StatCard label="Calls answered" value={formatNumber(kpis.callsAnswered)} delta={kpis.callsAnsweredDelta} />
         <StatCard label="Messages handled" value={formatNumber(kpis.chatEngagement)} delta={kpis.chatEngagementDelta} />
         <StatCard label="Appointments" value={formatNumber(appointments.length)} />
-        <StatCard label="Conversion rate" value={`${kpis.conversionRate}%`} delta={kpis.conversionDelta} />
+        <StatCard label="Booking conversion" value={`${kpis.conversionRate}%`} delta={kpis.conversionDelta} />
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2"><CardHeader><CardTitle>Bot activity</CardTitle><p className="text-sm text-muted-foreground">Calls and messages over the last 14 days</p></CardHeader><CardContent><VolumeChart data={analytics.volume} /></CardContent></Card>

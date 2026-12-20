@@ -11,6 +11,7 @@ import {
   Send,
   CalendarClock,
   Receipt,
+  ListChecks,
   Files,
   Settings,
   CreditCard,
@@ -41,6 +42,7 @@ const nav = [
     icon: Presentation,
     businessAi: true,
   },
+  { href: "/dashboard/follow-ups", label: "Quote follow-ups", icon: ListChecks, businessAi: true },
   { href: "/dashboard/agents", label: "Agents", icon: Bot },
   {
     href: "/dashboard/conversations",
@@ -126,6 +128,7 @@ export function Sidebar({
   admin = false,
   businessAi = false,
   supporting = false,
+  quoteReview = false,
 }: {
   user: { name: string; email: string };
   role?: string;
@@ -134,6 +137,7 @@ export function Sidebar({
   businessAi?: boolean;
   /** The Auvryx admin is inside this client's workspace: show the setup checklist. */
   supporting?: boolean;
+  quoteReview?: boolean;
 }) {
   const pathname = usePathname();
   const initials = user.name
@@ -147,7 +151,10 @@ export function Sidebar({
     exact
       ? pathname === href
       : pathname === href || pathname.startsWith(href + "/");
+  const finance = ["Owner", "Admin", "Bookkeeper"].includes(role ?? "");
   const visibleNav = nav.filter((item) => {
+    if (item.href === "/dashboard/follow-ups") return quoteReview && businessAi;
+    if (["/dashboard/invoices", "/dashboard/documents"].includes(item.href)) return finance;
     if (
       item.href === "/dashboard/business" ||
       item.href === "/dashboard/strategy" ||
@@ -228,7 +235,7 @@ export function Sidebar({
           </>
         )}
         <p>Account</p>
-        {secondary.map((item) => (
+        {secondary.filter(item => item.href !== "/dashboard/billing" || (finance && !supporting)).map((item) => (
           <SidebarItem key={item.href} {...item} active={isActive(item.href)} />
         ))}
         <a className="ws-item" href="mailto:support@vox.ai">

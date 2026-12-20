@@ -1,87 +1,68 @@
+import { z } from "zod";
 import { plans } from "@/lib/pricing";
-import { requireSession } from "@/lib/auth/session-cookies";
-import { getBotRequest } from "@/lib/repository";
-import { bodyTooLarge } from "@/lib/api-security";
+import { getSession } from "@/lib/auth/session-cookies";
+import { sql } from "@/lib/db";
+import { allowRequest, limitedBody } from "@/lib/api-security";
+import { startCheckout, stripeClient } from "@/lib/billing";
 
-/**
- * Creates a Stripe Checkout session for a plan.
- *
- * Uses the Stripe REST API directly (no SDK dependency). To enable, set:
- *   STRIPE_SECRET_KEY            sk_live_… / sk_test_…
- *   STRIPE_PRICE_STARTER         price_…  ($99/mo)
- *   STRIPE_PRICE_GROWTH          price_…  ($299/mo)
- *   STRIPE_PRICE_PRO             price_…  ($799/mo)
- *
- * Without configuration the route returns a clear 501 so the UI can explain
- * what to set up — the rest of the app keeps working.
- */
+const input = z.strictObject({
+  planId: z.enum(["starter", "growth", "pro"]),
+  botRequestId: z.string().min(1).max(150).optional(),
+});
+
 export async function POST(req: Request) {
-  const session = await requireSession();
-  if (bodyTooLarge(req, 16_000)) return Response.json({ error: "Request is too large." }, { status: 413 });
-  let requestBody: { planId?: string; botRequestId?: string };
-  try { requestBody = await req.json(); }
-  catch { return Response.json({ error: "Invalid JSON body" }, { status: 400 }); }
-  const { planId, botRequestId } = requestBody;
+  const session = await getSession();
+  if (!session || session.actingAsWorkspace || session.role !== "Owner") {
+    return Response.json({ message: "Only the business owner can start checkout." }, { status: 403 });
+  }
+  const origin = new URL(process.env.NEXT_PUBLIC_APP_URL || req.url).origin;
+  if (req.headers.get("origin") !== origin || !req.headers.get("content-type")?.startsWith("application/json"))
+    return new Response(null, { status: 403 });
+  const raw = await limitedBody(req, 16000);
+  if (!raw) return new Response(null, { status: 413 });
+  let data: unknown;
+  try {
+    data = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  const parsed = input.safeParse(data);
+  if (!parsed.success) return new Response(null, { status: 400 });
+  const { planId, botRequestId } = parsed.data;
   const plan = plans.find((p) => p.id === planId);
-
-  if (!plan || plan.price === null) {
-    return Response.json(
-      { error: "Unknown or contact-sales plan." },
-      { status: 400 }
-    );
-  }
-
   const secret = process.env.STRIPE_SECRET_KEY;
-  const priceId = process.env[`STRIPE_PRICE_${plan.id.toUpperCase()}`];
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-  const origin = new URL(appUrl).origin;
-
-  if (!secret || !priceId) {
-    return Response.json(
-      {
-        error: "billing_not_configured",
-        message:
-          "Stripe is not configured. Set STRIPE_SECRET_KEY and STRIPE_PRICE_* to enable checkout.",
-      },
-      { status: 501 }
-    );
+  const priceId = process.env[`STRIPE_PRICE_${planId.toUpperCase()}`];
+  if (
+    !sql ||
+    !secret ||
+    !priceId ||
+    !plan?.price ||
+    !process.env.STRIPE_WEBHOOK_SECRET ||
+    (process.env.NODE_ENV === "production" && !process.env.NEXT_PUBLIC_APP_URL)
+  ) {
+    return Response.json({ message: "Billing is not configured." }, { status: 503 });
   }
-
-  const body = new URLSearchParams({
-    mode: "subscription",
-    "line_items[0][price]": priceId,
-    "line_items[0][quantity]": "1",
-    success_url: `${origin}/dashboard/billing?status=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/dashboard/billing?status=cancelled`,
-    allow_promotion_codes: "true",
-    client_reference_id: session.workspaceId,
-    customer_email: session.email,
-    "metadata[workspace_id]": session.workspaceId,
-    "metadata[plan_id]": plan.id,
-  });
-  if (botRequestId) {
-    const request = await getBotRequest(botRequestId, session.workspaceId);
-    if (!request) return Response.json({ error: "Bot request not found." }, { status: 404 });
-    body.set("metadata[bot_request_id]", botRequestId);
+  const { workspaceId, userId } = session;
+  if (!(await allowRequest(req, "checkout", 6, workspaceId))) {
+    return Response.json({ message: "Please wait a minute before trying again." }, { status: 429 });
   }
-
-  const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${secret}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body,
-  });
-
-  if (!res.ok) {
-    const detail = await res.text();
-    return Response.json(
-      { error: "stripe_error", detail },
-      { status: 502 }
-    );
+  const stripe = stripeClient(secret);
+  const amount = plan.price * 100;
+  const live = secret.startsWith("sk_live_");
+  try {
+    const { status, ...result } = await startCheckout(sql, stripe, {
+      workspaceId,
+      userId,
+      email: session.email,
+      amount,
+      live,
+      plan: planId,
+      priceId,
+      botRequestId,
+      billingUrl: `${origin}/dashboard/billing`,
+    });
+    return Response.json(result, { status, headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return Response.json({ message: "Unable to start billing. Please try again later." }, { status: 502 });
   }
-
-  const checkoutSession = (await res.json()) as { url?: string };
-  return Response.json({ url: checkoutSession.url });
 }

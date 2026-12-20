@@ -3,18 +3,18 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NewInvoiceForm } from "@/components/dashboard/new-invoice-form";
 import { InvoicesView } from "@/components/dashboard/invoices-view";
 import { listClientInvoices } from "@/lib/repository";
-import { getSession } from "@/lib/auth/session-cookies";
+import { requireFinancialManager } from "@/lib/auth/session-cookies";
 import { workspaceHasBusinessAi } from "@/lib/entitlements";
 import { BusinessAiLocked } from "@/components/dashboard/business-ai-locked";
 
 export const dynamic = "force-dynamic";
 
-export default async function InvoicesPage() {
-  const session = await getSession();
-  if (session && !(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
+export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ invoice?: string }> }) {
+  const session = await requireFinancialManager();
+  if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
     return <BusinessAiLocked title="Invoices" what="Invoices bills your clients and tracks who has paid." />;
   }
-  const invoices = await listClientInvoices(session?.workspaceId);
+  const invoices = await listClientInvoices(session.workspaceId);
 
   return (
     <>
@@ -34,7 +34,7 @@ export default async function InvoicesPage() {
           </CardContent>
         </Card>
 
-        <InvoicesView invoices={invoices} />
+        <InvoicesView invoices={invoices} initialId={(await searchParams).invoice} />
       </div>
     </>
   );

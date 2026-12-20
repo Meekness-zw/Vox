@@ -160,7 +160,7 @@ export async function sessionFromDropToken(token: string) {
     };
   }
   const user = await findActiveUserBySession(payload.userId, payload.workspaceId);
-  if (!user) return null;
+  if (!user || isVoxAdmin(user.email)) return null;
   return { userId: user.id, workspaceId: user.workspaceId, email: user.email, name: user.name, role: user.role };
 }
 
@@ -178,7 +178,7 @@ export async function dropTokenFromPass(key: string, pass: string): Promise<stri
   try { payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")); } catch { return null; }
   if (!payload.email || !payload.exp || payload.exp < Date.now() / 1000 || payload.exp > Date.now() / 1000 + 86_400) return null;
   const user = await findUserByEmail(payload.email.toLowerCase());
-  if (!user || user.status !== "active" || user.workspaceId !== embed.workspaceId) return null;
+  if (!user || isVoxAdmin(user.email) || user.status !== "active" || user.workspaceId !== embed.workspaceId) return null;
   return signDropToken({ userId: user.id, workspaceId: user.workspaceId, key });
 }
 

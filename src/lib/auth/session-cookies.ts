@@ -56,9 +56,7 @@ export async function requireWorkspaceManager(): Promise<SessionPayload> {
 export async function requireFinancialManager(): Promise<SessionPayload> {
   const session = await requireSession();
   if (session.actingAsWorkspace && isVoxAdmin(session.email)) return session;
-  if (!isDbEnabled) return session;
-  const user = await findActiveUserBySession(session.userId, session.workspaceId);
-  if (!user || !["Owner", "Admin", "Bookkeeper"].includes(user.role)) {
+  if (!["Owner", "Admin", "Bookkeeper"].includes(session.role ?? "")) {
     throw new Error("Owner, Admin, or Bookkeeper access required");
   }
   return session;

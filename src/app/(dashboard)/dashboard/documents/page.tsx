@@ -7,7 +7,9 @@ import {
   DocumentDesignForm,
   NewBusinessDocumentForm,
 } from "@/components/dashboard/document-studio";
-import { requireSession } from "@/lib/auth/session-cookies";
+import { pilotAvailable } from "@/lib/follow-ups/store";
+import { isDbEnabled } from "@/lib/repository";
+import { requireFinancialManager } from "@/lib/auth/session-cookies";
 import {
   defaultDocumentTemplate,
   documentTypeLabels,
@@ -23,7 +25,7 @@ import { BusinessAiLocked } from "@/components/dashboard/business-ai-locked";
 export const dynamic = "force-dynamic";
 
 export default async function DocumentsPage() {
-  const session = await requireSession();
+  const session = await requireFinancialManager();
   if (!(await workspaceHasBusinessAi(session.workspaceId, session.email))) {
     return <BusinessAiLocked title="Documents" what="Documents writes quotes, receipts and other paperwork in your branding." />;
   }
@@ -47,6 +49,7 @@ export default async function DocumentsPage() {
           {!documents.length && <div className="p-10 text-center text-sm text-muted-foreground"><FileText className="mx-auto mb-3 size-8" />No documents yet.</div>}
           {documents.map((item) => <div key={item.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1"><p className="font-medium">{item.number} · {documentTypeLabels[item.type]}</p><p className="truncate text-sm text-muted-foreground">{item.contactName} · {new Intl.NumberFormat("en", { style: "currency", currency: item.currency }).format(item.totalCents / 100)}</p></div>
+            {item.type === "quotation" && isDbEnabled && pilotAvailable(session) && <Link className="text-sm font-medium text-primary" href={`/dashboard/follow-ups?quote=${encodeURIComponent(item.id)}`}>Review follow-up</Link>}
             <Badge variant={item.status === "paid" ? "success" : "muted"}>{item.status}</Badge>
             <Link href={`/api/documents/${item.id}/pdf`} target="_blank" className="inline-flex items-center gap-2 text-sm font-medium text-primary"><Download className="size-4" />PDF</Link>
           </div>)}

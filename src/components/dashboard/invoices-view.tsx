@@ -17,8 +17,8 @@ const statusVariant: Record<ClientInvoice["status"], "muted" | "default" | "succ
 const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 
-export function InvoicesView({ invoices }: { invoices: ClientInvoice[] }) {
-  const [selectedId, setSelectedId] = useState(invoices[0]?.id);
+export function InvoicesView({ invoices, initialId }: { invoices: ClientInvoice[]; initialId?: string }) {
+  const [selectedId, setSelectedId] = useState(invoices.find(i => i.id === initialId)?.id ?? invoices[0]?.id);
   const selected = invoices.find((i) => i.id === selectedId);
 
   if (invoices.length === 0) {

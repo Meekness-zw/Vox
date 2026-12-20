@@ -74,7 +74,7 @@ export async function mergeAccounts(tx: Tx, opts: { from: string; into: string; 
     values (${`snap_${crypto.randomUUID()}`}, ${`Merged ${source.name} (${from}) into ${target.name} (${into})`}, ${opts.by}, ${tx.json(JSON.parse(JSON.stringify(copy)))})`;
 
   const hasOwner = target.people.some((p) => p.role === "Owner" && p.status === "active");
-  const invited = await tx`select lower(email) as email, role from team_invitations where workspace_id = ${into} and accepted_at is null and revoked_at is null`;
+  const invited = await tx`select lower(email) as email, role from team_invitations where workspace_id = ${into} and accepted_at is null and revoked_at is null and expires_at > now()`;
 
   // One statement, so records that point at each other move together.
   const filled = tables.filter((t) => copy[t]);

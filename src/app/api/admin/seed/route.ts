@@ -12,10 +12,10 @@ import { isVoxAdmin } from "@/lib/admin";
  *
  *   curl -X POST http://localhost:3000/api/admin/seed
  *
- * No-op (501) when DATABASE_URL is not configured. In production, protect this
- * route behind auth or remove it after the first run.
+ * Development only. The seed includes a publicly documented demo password.
  */
 export async function POST() {
+  if (process.env.NODE_ENV === "production") return new Response(null, { status: 404 });
   const session = await getSession();
   if (!session || !isVoxAdmin(session.email)) {
     return Response.json({ error: "Vox administrator access required." }, { status: 403 });
