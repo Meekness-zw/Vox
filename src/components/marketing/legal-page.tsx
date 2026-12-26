@@ -3,7 +3,7 @@ import { PageHero } from "@/components/marketing/page-hero";
 /** Contact for privacy and legal questions; the same address as the footer. */
 export const LEGAL_CONTACT_EMAIL = "meeknesskaboti@gmail.com";
 /** Change when the policy changes; shown at the top of both documents. */
-export const LEGAL_UPDATED = "11 December 2026";
+export const LEGAL_UPDATED = "26 December 2026";
 
 export function LegalPage({ eyebrow, title, intro, sections }: {
   eyebrow: string;

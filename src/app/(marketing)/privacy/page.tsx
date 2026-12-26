@@ -28,7 +28,7 @@ export default function PrivacyPage() {
             <li><strong>Business information:</strong> what clients give their assistant to work with, such as documents, opening hours, prices, invoices, bookkeeping records and settings.</li>
             <li><strong>Conversations:</strong> messages, call transcripts and the contact details (phone number, or Instagram or Messenger account and name) of customers who contact a client, and the assistant&apos;s and staff&apos;s replies.</li>
             <li><strong>Connected accounts:</strong> when a client connects Facebook, Instagram or Google, we store the access Meta or Google grants (encrypted) and the names of the connected Pages, accounts or calendars.</li>
-            <li><strong>Billing:</strong> plan and payment status. Card details are handled by Stripe and never reach Auvryx.</li>
+            <li><strong>Billing:</strong> plan and payment status. Card details are handled by our payment provider, Dodo Payments, and never reach Auvryx.</li>
             <li><strong>Technical data:</strong> logs needed to run, secure and fix the service.</li>
           </ul>,
         },
@@ -57,7 +57,7 @@ export default function PrivacyPage() {
               <li>OpenAI (writing assistant replies) and ElevenLabs (voice)</li>
               <li>Twilio (phone calls, SMS and WhatsApp)</li>
               <li>Meta (Facebook and Instagram), Google (calendar)</li>
-              <li>Stripe (payments) and Resend (email)</li>
+              <li>Dodo Payments (payments) and Resend (email)</li>
             </ul>
           </>,
         },

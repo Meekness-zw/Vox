@@ -33,7 +33,7 @@ const groups: { label: string; items: Integration[] }[] = [
   },
   {
     label: "Powered by",
-    items: ["ElevenLabs", "OpenAI", "Twilio", "Supabase", "Stripe", "Resend"],
+    items: ["ElevenLabs", "OpenAI", "Twilio", "Supabase", "Resend"],
   },
 ];
 

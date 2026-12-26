@@ -39,7 +39,7 @@ export default function TermsPage() {
         },
         {
           heading: "Plans and payment",
-          body: <p>Paid plans are billed monthly in advance through Stripe. You can change or cancel your plan at any time; cancellation takes effect at the end of the billing period. Features of a higher plan stop when you move to a lower one.</p>,
+          body: <p>Paid plans are billed monthly in advance. Payments are processed by our payment provider, Dodo Payments. You can change or cancel your plan at any time; cancellation takes effect at the end of the billing period. Features of a higher plan stop when you move to a lower one. Refunds are covered by our <a className="underline" href="/refund-policy">Refund and Cancellation Policy</a>.</p>,
         },
         {
           heading: "Ending the service",

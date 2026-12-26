@@ -30,11 +30,15 @@ const faqs = [
   },
   {
     q: "What happens if I exceed my limits?",
-    a: "Usage remains visible in the dashboard. Automatic overage charging and hard quota enforcement require Stripe billing to be enabled.",
+    a: "Usage stays visible in your dashboard, so you can move to a larger plan before you reach a limit.",
   },
   {
     q: "Is there a free trial?",
     a: "You can create a free account and test the demo before requesting a customized paid bot.",
+  },
+  {
+    q: "Can I cancel or get a refund?",
+    a: "Yes. Cancel any time and your plan runs until the end of the month you paid for. If you ask within 7 days of your first payment, we refund it in full. See the Refund and Cancellation Policy for details.",
   },
 ];
 

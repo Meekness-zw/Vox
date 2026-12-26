@@ -81,7 +81,7 @@ tested before the next one starts.
 - [x] Sign in with an Auvryx pop-up once; the drop remembers them for 30 days
 - [x] Seamless sign-in: the client's server signs a short pass with their secret, so no pop-up
 - [x] Pages and documents open in Auvryx in a new tab; the key can be reset at any time
-- [ ] Database tables created live (`npm run db:migrate`)
+- [x] Database tables created live (`npm run db:migrate`)
 
 ## The admin AI as a right hand
 
@@ -89,7 +89,7 @@ tested before the next one starts.
 - [x] Merges a client's two accounts into one; sign-up no longer makes a second account for someone invited
 - [x] Looks up the database and runs migrations: tried and undone first, copied, then confirmed
 - [x] Reads the code, has fixes written and tested, publishes and undoes them on the owner's word
-- [ ] Error and snapshot tables created live (`npm run db:migrate`)
+- [x] Error and snapshot tables created live (`npm run db:migrate`)
 - [ ] `GITHUB_CODE_TOKEN` on Vercel and `ANTHROPIC_API_KEY` in GitHub Actions secrets (owner task)
 
 ## Bot orientation (new bot interviews the owner)
@@ -99,7 +99,7 @@ tested before the next one starts.
 - [x] The bot asks for anything it is missing; the list shows beside the meeting
 - [x] What it learns is saved as it goes and added to the knowledge base, replacing the previous notes
 - [x] Pause and continue later; redo when the business changes
-- [ ] Database table created live (`npm run db:migrate`)
+- [x] Database table created live (`npm run db:migrate`)
 - [ ] Prompt the owner to run orientation when a bot first goes live
 
 ## Stage 2: social inboxes
